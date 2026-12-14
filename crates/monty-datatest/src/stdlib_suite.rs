@@ -4,9 +4,9 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fs,
-    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{LazyLock, PoisonError},
+    time::Duration,
 };
 
 use monty::type_check_nesting_exception;
@@ -73,7 +73,7 @@ struct Manifest {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct SuitePolicy {
-    batch_size: Option<NonZeroUsize>,
+    timeout_seconds: Option<u64>,
     exclude: BTreeMap<String, String>,
 }
 
@@ -140,27 +140,27 @@ pub(crate) fn run_test_cases_monty_stdlib(path: &Path) -> Result<(), Box<dyn Err
     let suite = Suite::new(path)?;
     let manifest = MANIFEST.as_ref().map_err(String::as_str)?;
     let policy = manifest.suites.get(&suite.file);
-    let batches: Vec<String> = suite.with_cpython(|runner, path, module| {
+    let code: String = suite.with_cpython(|runner, path, module| {
         let exclude = policy.map(|policy| &policy.exclude);
-        let batch_size = policy.and_then(|policy| policy.batch_size).map(NonZeroUsize::get);
         runner
-            .call_method1("monty_sources", (STDLIB_TESTS_DIR, path, module, exclude, batch_size))?
+            .call_method1("monty_source", (STDLIB_TESTS_DIR, path, module, exclude))?
             .extract()
     })?;
-    // Give each batch a fresh interpreter and the usual watchdog deadline.
-    for code in batches {
-        let mut mounts = suite_mounts()?;
-        run_monty_case(&suite.path, false, move |path| {
-            try_run_mounted_test(
-                path,
-                &code,
-                &Expectation::NoException,
-                &TestConfig::default(),
-                &mut mounts,
-            )
-        })?;
-    }
-    Ok(())
+    let mut mounts = suite_mounts()?;
+    let timeout = policy
+        .and_then(|policy| policy.timeout_seconds)
+        .map_or(crate::TEST_TIMEOUT, |secs| {
+            crate::TEST_TIMEOUT.max(Duration::from_secs(secs))
+        });
+    run_monty_case(&suite.path, false, timeout, move |path| {
+        try_run_mounted_test(
+            path,
+            &code,
+            &Expectation::NoException,
+            &TestConfig::default(),
+            &mut mounts,
+        )
+    })
 }
 
 /// Check the suite source, including methods excluded from runtime execution.

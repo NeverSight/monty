@@ -3029,14 +3029,16 @@ fn timeout_in_bytearray_native_scans() {
     ] {
         let mut repl = MontyRepl::new("test.py", ResourceTracker::default(), CompileOptions::default());
         repl.feed_run(setup, vec![], PrintWriter::Stdout).unwrap();
+        // Windows thread CPU time can round a full translate(None) scan down to zero.
+        // Measure the same wall clock as the feed deadline, taking the fastest run to limit scheduling noise.
         let full_scan = fastest_of_attempts(|| {
-            let start = ThreadTime::now();
+            let start = Instant::now();
             repl.feed_run(operation, vec![], PrintWriter::Stdout).unwrap();
             start.elapsed()
         });
         let elapsed = fastest_of_attempts(|| {
             repl.tracker_mut().set_max_feed_duration(full_scan / 10);
-            let start = ThreadTime::now();
+            let start = Instant::now();
             let exc = repl
                 .feed_run(operation, vec![], PrintWriter::Stdout)
                 .expect_err("the native byte loop must observe the time limit");
