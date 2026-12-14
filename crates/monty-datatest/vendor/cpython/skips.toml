@@ -930,6 +930,10 @@
 "test.test_htmlparser.HTMLParserTestCase.test_invalid_nonascii_closing_tag" = "Monty ignores re.ASCII, so an IGNORECASE end-tag pattern matches non-ASCII case variants such as 'ſ'."
 "test.test_htmlparser.TestInheritance.test_base_class_methods_called" = "Monty does not provide unittest.mock."
 
+[suites."test_bytearray.py"]
+# Separate the exhaustive substring searches so they don't share one 15-second deadline.
+batch_size = 8
+
 [suites."test_bytearray.py".exclude]
 "test.test_bytearray.ByteArrayTest.test_delitem" = "Bytearray subscript deletion is unsupported."
 "test.test_bytearray.ByteArrayTest.test_rmod" = "Bytearray does not expose __rmod__ as an attribute."

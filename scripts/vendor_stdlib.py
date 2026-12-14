@@ -33,7 +33,7 @@ from pathlib import Path
 from runpy import run_path
 from typing import cast
 
-from run_stdlib_suite import monty_source
+from run_stdlib_suite import monty_sources
 from vendor_bytearray_tests import bytearray_suite
 from vendor_common import (
     REPO,
@@ -148,7 +148,7 @@ def prepare_pgo(commit: str, archive_sha256: str, suites: list[str], files: list
         name = module_name(suite)
         policy = skips.get(suite, {})
         if name.split('.', 1)[0] in pgo_tests and not policy.get('skip'):
-            source = monty_source(
+            (source,) = monty_sources(
                 str(test_root), str(test_root / suite), f'test.{name}', policy.get('exclude'), report_excluded=False
             )
             (cases / f'{name}.py').write_text(source, encoding='utf-8')

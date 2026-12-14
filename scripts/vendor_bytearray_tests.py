@@ -8,7 +8,7 @@ def class_methods(source: str, name: str, members: str) -> str:
     cls = next(node for node in ast.parse(source).body if isinstance(node, ast.ClassDef) and node.name == name)
     lines = StringIO(source, newline='').readlines()
     methods = {node.name: node for node in cls.body if isinstance(node, ast.FunctionDef)}
-    parts = []
+    parts: list[str] = []
     for member in members.split():
         node = methods[member]
         if node.decorator_list:

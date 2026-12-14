@@ -64,6 +64,22 @@ fn bytearray_mutation_with_spare_capacity_needs_no_memory() {
 }
 
 #[test]
+fn bytes_replace_borrows_bytearray_arguments() {
+    let mut child = ChildProc::spawn();
+    child.create_repl_with(configure_with_max_memory(24 * 1024 * 1024));
+    child.feed_complete("a = bytearray(16 * 1024 * 1024)");
+    // Neither argument needs copying when the pattern does not match.
+    for code in ["b''.replace(a, b'x')", "b''.replace(b'x', a)"] {
+        assert_eq!(child.feed_complete(code), MontyObject::bytes(vec![]), "{code}");
+    }
+    // A match requires a separate result buffer while the replacement is still live.
+    let (_, event) = child.feed("b'x'.replace(b'x', a)");
+    assert_eq!(expect_error(event).exc_type, "MemoryError");
+    assert_eq!(child.feed_complete("a.clear()\nlen(a)"), MontyObject::int(0));
+    child.shutdown();
+}
+
+#[test]
 fn bytearray_results_allocate_one_buffer() {
     for operation in [
         "a.lower()",
@@ -1973,8 +1989,6 @@ fn large_allocations_are_rejected_before_the_hard_limit() {
         "a = bytearray(16 * 1024 * 1024)\nb''.find(a)",
         "a = bytearray(16 * 1024 * 1024)\nb''.split(a)",
         "a = bytearray(16 * 1024 * 1024)\nb''.rsplit(a)",
-        "a = bytearray(16 * 1024 * 1024)\nb''.replace(a, b'x')",
-        "a = bytearray(16 * 1024 * 1024)\nb''.replace(b'x', a)",
         "a = bytearray(16 * 1024 * 1024)\nbytes(a)",
         "import json\na = bytearray(b' ') * (16 * 1024 * 1024)\na[0] = 49\njson.loads(a)",
         "a = bytearray(16 * 1024 * 1024)\na.translate(None)",
