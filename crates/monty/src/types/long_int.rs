@@ -1176,13 +1176,17 @@ pub(crate) fn modular_pow(base: &BigInt, exponent: &Value, modulus: &Value, vm: 
     if modulus.is_zero() {
         return Err(ExcType::value_error_pow_modulus_zero());
     }
-    if exponent.is_negative() {
-        return Err(ExcType::value_error_pow_negative_exponent());
-    }
 
     let modulus_abs = modulus.abs();
     // Reducing first keeps the base non-negative and no larger than the modulus.
-    let base = base.mod_floor(&modulus_abs);
+    let mut base = base.mod_floor(&modulus_abs);
+    if exponent.is_negative() {
+        // `pow(b, -e, m)` is `pow(b⁻¹, e, m)`, as in CPython 3.8 and later.
+        let Some(inverse) = polled_modinv(&base, &modulus_abs, &heap.tracker)? else {
+            return Err(ExcType::value_error_pow_not_invertible());
+        };
+        base = inverse;
+    }
     let (base, exponent, modulus_mag) = (base.magnitude(), exponent.magnitude(), modulus_abs.magnitude());
     // A `num-bigint` digit is pointer-sized, so wasm32 counts twice as many words.
     let words = modulus_mag.bits().div_ceil(u64::from(usize::BITS));
@@ -1197,6 +1201,26 @@ pub(crate) fn modular_pow(base: &BigInt, exponent: &Value, modulus: &Value, vm: 
         result -= modulus_abs;
     }
     Ok(Some(LongInt::new(result).into_value(heap)))
+}
+
+/// Inverse of `value` modulo `modulus`, or `None` when the two share a factor.
+///
+/// Extended Euclid on `0 <= value < modulus`, polling the time limit before every
+/// division because one step on a huge modulus can take most of a second on its own.
+/// Remainders shrink from the modulus down and each coefficient stays below it in
+/// magnitude, so intermediates stay within a constant multiple of already-tracked inputs.
+/// Modulo one every value is its own inverse, zero.
+fn polled_modinv(value: &BigInt, modulus: &BigInt, tracker: &ResourceTracker) -> RunResult<Option<BigInt>> {
+    let (mut previous, mut remainder) = (modulus.clone(), value.clone());
+    let (mut before, mut coefficient) = (BigInt::zero(), BigInt::one());
+    while !remainder.is_zero() {
+        tracker.check_time()?;
+        let (quotient, next) = previous.div_rem(&remainder);
+        let following = before - quotient * &coefficient;
+        (previous, remainder) = (remainder, next);
+        (before, coefficient) = (coefficient, following);
+    }
+    Ok(previous.is_one().then(|| before.mod_floor(modulus)))
 }
 
 /// Left-to-right square-and-multiply that polls the time limit before every exponent bit.

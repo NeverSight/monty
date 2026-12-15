@@ -164,16 +164,13 @@ try:
 except ValueError as e:
     assert 'pow() 3rd argument cannot be 0' in str(e), f'pow mod=0 error: {e}'
 
-# Note: pow(2, -1, 5) computes modular inverse in Python 3.8+, not an error
-# But pow(2, -1, 4) raises an error because 2 is not invertible mod 4
-try:
-    pow(2, -1, 4)  # gcd(2, 4) != 1, no inverse exists
-    assert False, 'pow(2, -1, 4) should raise ValueError'
-except ValueError as e:
-    # CPython: "base is not invertible for the given modulus"
-    # Monty: "pow() 2nd argument cannot be negative when 3rd argument specified"
-    # Accept either message since Monty doesn't support modular inverse yet
-    assert 'not invertible' in str(e) or 'cannot be negative' in str(e), f'pow non-invertible error: {e}'
+# pow(2, -1, 5) computes a modular inverse, while 2 has none modulo 4.
+for base, modulus in [(2, 4), (0, 5), (6, 9), (10, -4), (2**70, 2**64)]:
+    try:
+        pow(base, -1, modulus)  # the two share a factor
+        assert False, f'pow({base}, -1, {modulus}) should raise ValueError'
+    except ValueError as e:
+        assert str(e) == 'base is not invertible for the given modulus', f'pow non-invertible error: {e}'
 
 try:
     pow(2.0, 2, 5)
