@@ -23,9 +23,10 @@ use crate::{
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult},
+    frozen::FrozenFunction,
     heap::{HEAP_ENTRY_SIZE, Heap, HeapData, HeapId, HeapItem, HeapObjectRead, HeapRead, HeapReadOutput},
     intern::StaticStrings,
-    modules::re::{ASCII, DOTALL, IGNORECASE, MULTILINE},
+    modules::re::{ASCII, DOTALL, IGNORECASE, MULTILINE, repl_type_error},
     resource_checks::check_estimated_size,
     types::{
         LazyHeapSet, List, PyTrait, ReMatch, Type, allocate_tuple, re_syntax,
@@ -343,6 +344,60 @@ impl RePattern {
         Ok(allocate_string(result, heap))
     }
 
+    /// What `sub` with a callable `repl` joins: the text before each of at most
+    /// `count` matches (0 for all), each match as a `Match`, and the text after
+    /// the last one, alternating in one list. The scan finishes before any match
+    /// is built, as in `finditer`.
+    pub(crate) fn sub_parts(&self, subject: &Value, text: &str, count: usize, heap: &Heap) -> RunResult<Value> {
+        let stride = self.compiled.captures_len();
+        let limit = if count == 0 { usize::MAX } else { count };
+        let mut spans: Vec<Option<(usize, usize)>> = Vec::new();
+        let mut text_len = 0usize;
+        for (index, caps) in self.compiled.captures_iter(text).take(limit).enumerate() {
+            let caps = caps.map_err(ExcType::re_pattern_error)?;
+            heap.tracker.check_time_every(index)?;
+            heap.tracker.check_growth(
+                spans.len() + stride - 1,
+                spans.capacity(),
+                mem::size_of::<Option<(usize, usize)>>(),
+            )?;
+            spans.reserve(stride);
+            push_spans(&caps, &mut spans);
+            text_len = caps
+                .iter()
+                .flatten()
+                .fold(text_len, |total, m| total.saturating_add(m.end() - m.start()));
+        }
+
+        let matches = spans.len() / stride;
+        let (name_count, names_len) = self
+            .compiled
+            .capture_names()
+            .flatten()
+            .fold((0, 0), |(count, len), name| (count + 1, len + name.len()));
+        let per_match = VALUE_SIZE + HEAP_ENTRY_SIZE + ReMatch::estimated_size(stride - 1, name_count, names_len);
+        // The text pieces hold at most the subject's text between them.
+        let pieces = matches.saturating_add(1);
+        heap.tracker.check_allocation(
+            matches
+                .saturating_mul(per_match)
+                .saturating_add(text_len)
+                .saturating_add(pieces.saturating_mul(VALUE_SIZE + HEAP_ENTRY_SIZE))
+                .saturating_add(text.len()),
+        )?;
+        let all_ascii = text.is_ascii();
+        let mut parts = Vec::with_capacity(matches.saturating_mul(2).saturating_add(1));
+        let mut last = 0;
+        for spans in spans.chunks_exact(stride) {
+            let (start, end) = spans[0].expect("group 0 spans every match");
+            parts.push(allocate_string(text[last..start].to_owned(), heap));
+            parts.push(self.build_match(text, spans, subject, all_ascii, heap));
+            last = end;
+        }
+        parts.push(allocate_string(text[last..].to_owned(), heap));
+        Ok(Value::Ref(heap.allocate(HeapData::List(List::new(parts)))))
+    }
+
     /// `pattern.split(string, maxsplit=0)` — split string by pattern occurrences.
     ///
     /// Returns a list of strings, with each capture group's text (or `None`) after
@@ -594,7 +649,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, RePattern> {
                 let text = arg.try_to_str(vm)?;
                 self.get(vm.heap).findall(text, vm.heap)
             }
-            Some(StaticStrings::Sub) => call_pattern_sub(self, args, vm),
+            Some(StaticStrings::Sub) => return call_pattern_sub(self, args, vm),
             Some(StaticStrings::Split) => call_pattern_split(self, args, vm),
             Some(StaticStrings::Finditer) => {
                 let arg = args.get_one_arg("Pattern.finditer", vm.heap)?;
@@ -619,7 +674,7 @@ impl HeapItem for RePattern {
 /// Separated from the main `py_call_attr` match to keep the borrow checker happy —
 /// extracting multiple string arguments requires careful ordering of borrows.
 /// Supports `count` as either positional or keyword argument.
-fn call_pattern_sub<'h>(pattern: &HeapRead<'h, RePattern>, args: ArgValues, vm: &mut VM<'h>) -> RunResult<Value> {
+fn call_pattern_sub<'h>(pattern: &HeapRead<'h, RePattern>, args: ArgValues, vm: &mut VM<'h>) -> RunResult<CallResult> {
     let PatternSubArgs {
         repl: repl_val,
         string: string_val,
@@ -630,14 +685,21 @@ fn call_pattern_sub<'h>(pattern: &HeapRead<'h, RePattern>, args: ArgValues, vm: 
 
     let count = extract_count(count_val, vm)?;
 
-    // Check that repl is a string — callable replacement is not supported.
     // CPython processes the replacement template *before* its match loop, so
     // this check must precede the negative-count early return below: a bad
     // repl raises even when zero substitutions will run.
     let Ok(repl) = repl_val.try_to_str(vm) else {
-        return Err(ExcType::type_error(
-            "callable replacement is not yet supported in re.sub()",
-        ));
+        if !repl_val.is_callable(vm) {
+            return Err(repl_type_error(repl_val, vm));
+        }
+        let Some(count) = count else {
+            // A negative count calls nothing and returns the subject.
+            let _ = string_val.try_to_str(vm)?;
+            return Ok(CallResult::Value(string_val.clone_with_heap(vm.heap)));
+        };
+        let text = string_val.try_to_str(vm)?;
+        let parts = pattern.get(vm.heap).sub_parts(string_val, text, count, vm.heap)?;
+        return vm.call_frozen_exact(FrozenFunction::ReSub, [repl_val.clone_with_heap(vm.heap), parts]);
     };
     let Some(count) = count else {
         // Validate octal escapes even when the negative count skips matching.
@@ -647,11 +709,14 @@ fn call_pattern_sub<'h>(pattern: &HeapRead<'h, RePattern>, args: ArgValues, vm: 
         // `expected string, not {t}` wording) before the refcount bump; no
         // need to re-allocate.
         let _ = string_val.try_to_str(vm)?;
-        return Ok(string_val.clone_with_heap(vm.heap));
+        return Ok(CallResult::Value(string_val.clone_with_heap(vm.heap)));
     };
 
     let text = string_val.try_to_str(vm)?;
-    pattern.get(vm.heap).sub(repl, text, count, vm.heap)
+    pattern
+        .get(vm.heap)
+        .sub(repl, text, count, vm.heap)
+        .map(CallResult::Value)
 }
 
 /// Handles `pattern.split(string, maxsplit=0)` argument extraction and dispatch.

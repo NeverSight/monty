@@ -39,7 +39,8 @@ use crate::{
     builtins::Builtins,
     bytecode::{CallResult, VM},
     defer_drop, defer_drop_mut,
-    exception_private::{ExcType, ExcTypeExt, RunResult},
+    exception_private::{ExcType, ExcTypeExt, RunError, RunResult},
+    frozen::FrozenFunction,
     heap::{ContainsHeap, DropWithContext, Heap, HeapData},
     intern::StaticStrings,
     modules::ModuleFunctions,
@@ -50,6 +51,25 @@ use crate::{
     },
     value::Value,
 };
+
+/// The loop behind `re.sub` and `Pattern.sub` with a callable `repl`: `parts`
+/// alternates the text between matches with the matches, and `repl` returning
+/// `None` adds nothing, as in CPython. `parts[0][:0]` is the subject's empty
+/// string.
+pub(crate) const SUB_SOURCE: &str = r"
+def __monty_re_sub(repl, parts):
+    pieces = []
+    is_match = False
+    for part in parts:
+        if is_match:
+            part = repl(part)
+            if part is not None:
+                pieces.append(part)
+        elif part:
+            pieces.append(part)
+        is_match = not is_match
+    return parts[0][:0].join(pieces)
+";
 
 /// Python regex flag: no flag being applied.
 pub(crate) const NOFLAG: u16 = 0;
@@ -188,7 +208,7 @@ pub(super) fn call(vm: &mut VM<'_>, function: ReFunctions, args: ArgValues) -> R
         ReFunctions::Match => call_match(vm, args).map(CallResult::Value),
         ReFunctions::Fullmatch => call_fullmatch(vm, args).map(CallResult::Value),
         ReFunctions::Findall => call_findall(vm, args).map(CallResult::Value),
-        ReFunctions::Sub => call_sub(vm, args).map(CallResult::Value),
+        ReFunctions::Sub => call_sub(vm, args),
         ReFunctions::Split => call_split(vm, args).map(CallResult::Value),
         ReFunctions::Finditer => call_finditer(vm, args).map(CallResult::Value),
         ReFunctions::Escape => call_escape(vm, args).map(CallResult::Value),
@@ -262,7 +282,7 @@ fn call_findall(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Value> {
 /// The pattern resolves *before* `count` is validated, so a bad pattern (or flags
 /// with a compiled pattern) wins over a bad count — as in CPython, where `_compile`
 /// runs before `Pattern.sub` parses its arguments.
-fn call_sub(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Value> {
+fn call_sub(vm: &mut VM<'_>, args: ArgValues) -> RunResult<CallResult> {
     let ReSubArgs {
         pattern,
         repl,
@@ -282,11 +302,21 @@ fn call_sub(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Value> {
 
     // CPython parses the replacement template before its match loop, so a bad
     // replacement raises even when a negative count skips matching.
-    let Some(repl) = repl.as_str(vm) else {
-        return Err(ExcType::type_error(
-            "callable replacement is not yet supported in re.sub()",
-        ));
+    let Some(template) = repl.as_str(vm) else {
+        if !repl.is_callable(vm) {
+            return Err(repl_type_error(repl, vm));
+        }
+        let Some(count) = count else {
+            // A negative count calls nothing and returns the subject.
+            let _ = subject_str(string, vm)?;
+            return Ok(CallResult::Value(string.clone_with_heap(vm.heap)));
+        };
+        let parts = resolved
+            .get(vm.heap)
+            .sub_parts(string, subject_str(string, vm)?, count, vm.heap)?;
+        return vm.call_frozen_exact(FrozenFunction::ReSub, [repl.clone_with_heap(vm.heap), parts]);
     };
+    let repl = template;
 
     let Some(count) = count else {
         // Reject out-of-range octal escapes even when the negative count skips matching.
@@ -297,12 +327,22 @@ fn call_sub(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Value> {
         // re-allocate (the guard drops the extraction's reference, the
         // clone is the caller's).
         let _ = subject_str(string, vm)?;
-        return Ok(string.clone_with_heap(vm.heap));
+        return Ok(CallResult::Value(string.clone_with_heap(vm.heap)));
     };
 
     resolved
         .get(vm.heap)
         .sub(repl, subject_str(string, vm)?, count, vm.heap)
+        .map(CallResult::Value)
+}
+
+/// The `TypeError` for a `repl` that is neither a string nor callable, in
+/// CPython's words for most types.
+pub(crate) fn repl_type_error(repl: &Value, vm: &VM<'_>) -> RunError {
+    ExcType::type_error(format!(
+        "decoding to str: need a bytes-like object, {} found",
+        repl.py_type_name(vm)
+    ))
 }
 
 /// `re.split(pattern, string, maxsplit=0, flags=0)` — split on pattern occurrences.

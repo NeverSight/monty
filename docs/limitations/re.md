@@ -31,10 +31,14 @@ match CPython's, with these divergences:
     (`cannot use a string pattern on a bytes-like object`); a bytes *pattern*
     raises `first argument must be string or compiled pattern`, whereas
     CPython supports bytes patterns.
-- A non-str `repl` for `re.sub` raises `callable replacement is not yet supported in re.sub()`; CPython raises
-    `decoding to str: need a bytes-like object, int found`-style errors for non-callable non-strings.
-    Like CPython, the check runs even when a negative `count` means zero
+- A `repl` for `re.sub` or `Pattern.sub` that is neither a `str` nor callable raises
+    `decoding to str: need a bytes-like object, <type> found`, as CPython does for most types; CPython raises
+    `unhashable type` for a list. Like CPython, the check runs even when a negative `count` means zero
     substitutions.
+- A callable `repl` is called after every match has been found, not as each one is found. Matches never
+    depend on `repl`, but its side effects and errors wait for the whole scan: a scan that exceeds a resource
+    limit fails before `repl` is first called, where CPython would already have called it for the earlier
+    matches.
 - `re.sub` replacement templates are not generally validated: CPython parses
     the template eagerly (even with zero matches or a negative `count`) and
     raises `PatternError` for an invalid group reference (`\2` with one
