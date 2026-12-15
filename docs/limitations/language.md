@@ -20,9 +20,9 @@ any code runs.
     inside a class body are unavailable. See [classes.md](classes.md).
 - **`async with` statements** — not yet supported.
 - **`yield` / `yield from` expressions** — no generator functions. Generator
-    *expressions* (`(x for x in ...)`) parse but currently materialize to a
-    `list` rather than a lazy iterator, a known temporary divergence; see
-    `iter__generator_expr_type.py`.
+    *expressions* (`(x for x in ...)`) compute their items eagerly and return
+    an iterator over them (a `list_iterator`) rather than a lazy generator, a
+    known temporary divergence; see `iter__generator_expr_type.py`.
 - **`del` statements** — neither `del x` nor `del d[k]` parse.
 - **`try*` / `except*` exception groups** — PEP 654 syntax rejected.
 - **`type` aliases** (PEP 695 `type Foo = int`).

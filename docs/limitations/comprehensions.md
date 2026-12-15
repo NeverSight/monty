@@ -17,8 +17,11 @@ enclosing scope.
 - **`locals()` while a comprehension is running.** CPython exposes the
     comprehension's active targets in `locals()` during the comprehension body.
     Monty does not implement `locals()` introspection.
-- **Generator expressions.** `(x for x in iterable)` parses but currently
-    materialises to a `list` rather than a lazy iterator.
+- **Generator expressions.** `(x for x in iterable)` computes every item when
+    it is evaluated and returns an iterator over them (a `list_iterator`), not a
+    lazy generator: the items' side effects and errors happen at once, and an
+    endless source never finishes. `next()`, `for` and every consumer of an
+    iterable work as in CPython.
 - **Maximum number of `for` clauses.** Monty caps a single comprehension at
     255 `for` clauses; exceeding this raises
     `SyntaxError: comprehension has too many nested clauses (N); maximum is 255`. Per-clause operand-stack

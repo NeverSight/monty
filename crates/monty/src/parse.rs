@@ -17,6 +17,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::{
     args::{ArgExprs, CallArg, CallKwarg, Kwarg},
+    builtins::Builtins,
     exception_private::{ExcType, ExcTypeExt, ExceptionRaise, RunError, SimpleException},
     expressions::{
         AssignTarget, Callable, CmpOperator, Comprehension, DictItem, Expr, ExprLoc, Identifier, ImportName, Literal,
@@ -1981,16 +1982,26 @@ impl<'a, 'i> Parser<'a, 'i> {
                 elt, generators, range, ..
             }) => {
                 // TODO: When proper generators are implemented, this should produce
-                // Expr::Generator instead of Expr::ListComp. Currently we treat generator
-                // expressions as list comprehensions since we don't have generator support.
+                // Expr::Generator. Until then the items are computed eagerly into a list,
+                // and `iter()` hands them out, so the expression is an iterator as in
+                // CPython: `next()` takes from it and a second pass finds it exhausted.
+                let position = self.convert_range(range);
                 let elt = Box::new(self.parse_expression(*elt)?);
                 let generators = self.parse_comprehension_generators(generators)?;
-                Ok(ExprLoc::new(
-                    self.convert_range(range),
+                let items = ExprLoc::new(
+                    position,
                     Expr::ListComp {
                         elt,
                         generators,
                         captured_slots: Vec::new(),
+                    },
+                );
+                let iter = "iter".parse::<Builtins>().expect("`iter` is a builtin");
+                Ok(ExprLoc::new(
+                    position,
+                    Expr::Call {
+                        callable: Callable::Builtin(iter),
+                        args: Box::new(ArgExprs::One(items)),
                     },
                 ))
             }
