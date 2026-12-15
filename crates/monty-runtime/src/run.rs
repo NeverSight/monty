@@ -9,7 +9,8 @@
 use std::env;
 use std::{
     collections::BTreeMap,
-    fmt, fs, io,
+    fmt, fs,
+    io::{self, IsTerminal},
     process::ExitCode,
     thread,
     time::{Duration, Instant},
@@ -263,7 +264,7 @@ fn run_script(
     let mut runner = match MontyRun::new(code, file_path, input_names, CompileOptions::default()) {
         Ok(ex) => ex.with_os_policy(host.os_policy()),
         Err(err) => {
-            eprintln!("{BOLD_RED}error{BOLD_RED:#}:\n{err}");
+            report_compile_error(&err);
             return ExitCode::FAILURE;
         }
     };
@@ -276,11 +277,7 @@ fn run_script(
         let progress = match runner.start(inputs, tracker, PrintWriter::Stdout) {
             Ok(p) => p,
             Err(err) => {
-                let elapsed = start.elapsed();
-                eprintln!(
-                    "{DIM}{}{DIM:#} {BOLD_CYAN}{ARROW}{BOLD_CYAN:#} {BOLD_RED}error{BOLD_RED:#}: {err}",
-                    FormattedDuration(elapsed)
-                );
+                report_error(start.elapsed(), &err);
                 return ExitCode::FAILURE;
             }
         };
@@ -288,19 +285,11 @@ fn run_script(
         let mut suspensions = SuspensionBudget::from_progress(&progress);
         match run_until_complete(progress, &mut host, &mut suspensions) {
             Ok(value) => {
-                let elapsed = start.elapsed();
-                eprintln!(
-                    "{DIM}{}{DIM:#} {BOLD_CYAN}{ARROW}{BOLD_CYAN:#} {value}",
-                    FormattedDuration(elapsed)
-                );
+                report_value(start.elapsed(), &value);
                 ExitCode::SUCCESS
             }
             Err(err) => {
-                let elapsed = start.elapsed();
-                eprintln!(
-                    "{DIM}{}{DIM:#} {BOLD_CYAN}{ARROW}{BOLD_CYAN:#} {BOLD_RED}error{BOLD_RED:#}: {err}",
-                    FormattedDuration(elapsed)
-                );
+                report_error(start.elapsed(), &err);
                 ExitCode::FAILURE
             }
         }
@@ -309,20 +298,46 @@ fn run_script(
         let value = match runner.run(inputs, tracker, PrintWriter::Stdout) {
             Ok(p) => p,
             Err(err) => {
-                let elapsed = start.elapsed();
-                eprintln!(
-                    "{DIM}{}{DIM:#} {BOLD_CYAN}{ARROW}{BOLD_CYAN:#} {BOLD_RED}error{BOLD_RED:#}: {err}",
-                    FormattedDuration(elapsed)
-                );
+                report_error(start.elapsed(), &err);
                 return ExitCode::FAILURE;
             }
         };
-        let elapsed = start.elapsed();
+        report_value(start.elapsed(), &value);
+        ExitCode::SUCCESS
+    }
+}
+
+/// Reports a script that raised. A person at a terminal also sees how long it
+/// ran. A program reading stderr, such as a host that relays the failure, gets
+/// what CPython writes for a script: the traceback alone.
+fn report_error(elapsed: Duration, err: &impl fmt::Display) {
+    if io::stderr().is_terminal() {
+        eprintln!(
+            "{DIM}{}{DIM:#} {BOLD_CYAN}{ARROW}{BOLD_CYAN:#} {BOLD_RED}error{BOLD_RED:#}: {err}",
+            FormattedDuration(elapsed)
+        );
+    } else {
+        eprintln!("{err}");
+    }
+}
+
+/// Reports a script that finished: its time and value at a terminal, and
+/// nothing to a program, as CPython writes nothing after a script.
+fn report_value(elapsed: Duration, value: &impl fmt::Display) {
+    if io::stderr().is_terminal() {
         eprintln!(
             "{DIM}{}{DIM:#} {BOLD_CYAN}{ARROW}{BOLD_CYAN:#} {value}",
             FormattedDuration(elapsed)
         );
-        ExitCode::SUCCESS
+    }
+}
+
+/// Reports a script that did not compile, with the label only at a terminal.
+fn report_compile_error(err: &impl fmt::Display) {
+    if io::stderr().is_terminal() {
+        eprintln!("{BOLD_RED}error{BOLD_RED:#}:\n{err}");
+    } else {
+        eprintln!("{err}");
     }
 }
 
