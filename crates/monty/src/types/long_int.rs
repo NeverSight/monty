@@ -19,16 +19,17 @@ use std::{
 };
 
 use monty_types::ResourceTracker;
-use num_bigint::{BigInt, BigUint};
+use num_bigint::{BigInt, BigUint, Sign};
 use num_integer::Integer;
 use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
 use smallvec::smallvec;
 
 use self::arithmetic::IntArithmetic;
 use crate::{
-    args::ArgValues,
+    args::{ArgValues, FromArgs},
     bytecode::{CallResult, VM},
-    exception_private::{ExcType, ExcTypeExt, RunResult},
+    defer_drop,
+    exception_private::{ExcType, ExcTypeExt, RunResult, SimpleException},
     hash::{HashValue, hash_python_long_int},
     heap::{DropWithContext, Heap, HeapData, HeapObjectRead},
     identity::Identity,
@@ -36,6 +37,7 @@ use crate::{
     resource_checks::{check_div_size, check_lshift_size, check_mult_size, check_pow_size},
     types::{
         LazyHeapSet, PyTrait, Type,
+        bytes::allocate_bytes,
         numeric::{round_bigint, round_digits, round_int},
         py_trait::PyObjectIdentity,
         str::allocate_string,
@@ -484,11 +486,81 @@ impl<'h> PyTrait<'h> for PyInt<'h> {
                 args.check_zero_args("int.bit_count", vm.heap)?;
                 Ok(CallResult::Value(self.bit_count(vm)))
             }
+            Some(StaticStrings::ToBytes) => {
+                let layout = ToBytes::parse(args, vm)?;
+                let bytes = self.with_value(vm, |small| layout.encode(&BigInt::from(small)), |big| layout.encode(big))?;
+                Ok(CallResult::Value(allocate_bytes(bytes, vm.heap)))
+            }
             _ => {
                 args.drop_with(vm.heap);
                 Err(ExcType::attribute_error("int", attr.as_str(vm.interns)))
             }
         }
+    }
+}
+
+#[derive(FromArgs)]
+#[from_args(name = "int.to_bytes")]
+struct ToBytesArgs {
+    #[from_args(default = Value::Int(1))]
+    length: Value,
+    #[from_args(default)]
+    byteorder: Option<crate::args::StrArg>,
+    #[from_args(kw_only, default = Value::Bool(false))]
+    signed: Value,
+}
+
+/// The layout `int.to_bytes(length=1, byteorder='big', *, signed=False)` asks for.
+/// Parsed before the integer is borrowed, so one encoder serves every storage.
+pub(crate) struct ToBytes {
+    length: usize,
+    big: bool,
+    signed: bool,
+}
+
+impl ToBytes {
+    pub(crate) fn parse(args: ArgValues, vm: &mut VM<'_>) -> RunResult<Self> {
+        let ToBytesArgs {
+            length,
+            byteorder,
+            signed,
+        } = ToBytesArgs::from_args(args, vm)?;
+        defer_drop!(length, vm);
+        defer_drop!(byteorder, vm);
+        defer_drop!(signed, vm);
+        let big = match byteorder.as_ref().map(|s| s.as_str(vm)) {
+            None | Some("big") => true,
+            Some("little") => false,
+            Some(_) => return Err(ExcType::value_error("byteorder must be either 'little' or 'big'")),
+        };
+        let signed = signed.py_bool(vm)?;
+        let length = usize::try_from(length.as_int(vm)?)
+            .map_err(|_| ExcType::value_error("length argument must be non-negative"))?;
+        vm.heap.tracker.check_allocation(length)?;
+        Ok(Self { length, big, signed })
+    }
+
+    /// Two's complement for a signed layout, magnitude otherwise, padded to the length.
+    pub(crate) fn encode(&self, value: &BigInt) -> RunResult<Vec<u8>> {
+        let negative = value.sign() == Sign::Minus;
+        if negative && !self.signed {
+            return Err(SimpleException::new_msg(ExcType::OverflowError, "can't convert negative int to unsigned").into());
+        }
+        let mut bytes = if value.is_zero() {
+            Vec::new()
+        } else if self.signed {
+            value.to_signed_bytes_le()
+        } else {
+            value.to_bytes_le().1
+        };
+        if bytes.len() > self.length {
+            return Err(SimpleException::new_msg(ExcType::OverflowError, "int too big to convert").into());
+        }
+        bytes.resize(self.length, if negative { 0xff } else { 0 });
+        if self.big {
+            bytes.reverse();
+        }
+        Ok(bytes)
     }
 }
 
@@ -1061,6 +1133,11 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, LongInt> {
                     Err(_) => LongInt::new(BigInt::from(ones)).into_value(vm.heap),
                 };
                 Ok(CallResult::Value(result))
+            }
+            Some(StaticStrings::ToBytes) => {
+                let layout = ToBytes::parse(args, vm)?;
+                let bytes = layout.encode(self.get(vm.heap).inner())?;
+                Ok(CallResult::Value(allocate_bytes(bytes, vm.heap)))
             }
             _ => {
                 args.drop_with(vm.heap);

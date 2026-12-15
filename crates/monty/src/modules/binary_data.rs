@@ -7,7 +7,7 @@ use crate::{
     intern::StaticStrings as S,
     modules::{ModuleFunctions, base64::encode_input},
     resource_checks::check_estimated_size,
-    types::{LongInt, Module, TupleVec, allocate_string, allocate_tuple},
+    types::{LongInt, Module, PyTrait, TupleVec, allocate_string, allocate_tuple},
     value::Value,
 };
 
@@ -40,6 +40,7 @@ pub(super) fn strings(vm: &mut VM<'_>) -> Module {
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum Function {
     Calcsize,
+    Pack,
     Unpack,
     UnpackFrom,
 }
@@ -48,6 +49,7 @@ pub(super) fn structure(vm: &mut VM<'_>) -> Module {
     let mut module = Module::new(S::Struct, vm.interns);
     for (key, function) in [
         (S::Calcsize, Function::Calcsize),
+        (S::Pack, Function::Pack),
         (S::Unpack, Function::Unpack),
         (S::UnpackFrom, Function::UnpackFrom),
     ] {
@@ -93,11 +95,14 @@ pub(super) fn call(vm: &mut VM<'_>, function: Function, args: ArgValues) -> RunR
     defer_drop!(values, vm);
     if !matches!(
         (function, values.len()),
-        (Function::Calcsize, 1) | (Function::Unpack, 2) | (Function::UnpackFrom, 2 | 3)
+        (Function::Calcsize, 1) | (Function::Unpack, 2) | (Function::UnpackFrom, 2 | 3) | (Function::Pack, 1..)
     ) {
         return Err(ExcType::type_error("invalid argument count for struct function"));
     }
-    let offset = if let Some(v) = values.get(2) { v.as_int(vm)? } else { 0 };
+    let offset = match (function, values.get(2)) {
+        (Function::UnpackFrom, Some(v)) => v.as_int(vm)?,
+        _ => 0,
+    };
     let format = values[0]
         .as_str(vm)
         .ok_or_else(|| ExcType::type_error("expected a format string"))?
@@ -121,6 +126,11 @@ pub(super) fn call(vm: &mut VM<'_>, function: Function, args: ArgValues) -> RunR
     }
     if function == Function::Calcsize {
         return Ok(Value::Int(bytes as i64));
+    }
+    if function == Function::Pack {
+        // The format text is borrowed from the interpreter that pack mutates.
+        let layout = format[1..].to_vec();
+        return pack(vm, &layout, little, bytes, items, &values[1..]);
     }
     let data = encode_input(&values[1], vm)?;
     let start = if offset < 0 { data.len() as i64 + offset } else { offset };
@@ -162,4 +172,84 @@ pub(super) fn call(vm: &mut VM<'_>, function: Function, args: ArgValues) -> RunR
         }
     })?;
     Ok(allocate_tuple(out, vm.heap))
+}
+
+/// One scalar per value in format order. A value outside its field's range is
+/// an error: no field wraps or truncates.
+fn pack(
+    vm: &mut VM<'_>,
+    format: &[u8],
+    little: bool,
+    bytes: usize,
+    items: usize,
+    values: &[Value],
+) -> RunResult<Value> {
+    if values.len() != items {
+        return Err(ExcType::value_error(format!(
+            "pack expected {items} items for packing (got {})",
+            values.len()
+        )));
+    }
+    check_estimated_size(bytes, &vm.heap.tracker)?;
+    // The format was validated by the caller's first pass.
+    let mut layout = Vec::with_capacity(items);
+    fields(format, |code, n, width| layout.push((code, n, width)))?;
+    let mut out = Vec::with_capacity(bytes);
+    let mut next = values.iter();
+    for (code, n, width) in layout {
+        if code == b'x' {
+            out.resize(out.len() + n, 0);
+            continue;
+        }
+        for _ in 0..n {
+            let value = next.next().expect("item count matches the format");
+            let bits = match code {
+                b'?' => u64::from(value.py_bool(vm)?),
+                b'f' | b'd' => {
+                    let number = value
+                        .py_float(vm)?
+                        .ok_or_else(|| ExcType::type_error("required argument is not a float"))?;
+                    if code == b'd' {
+                        number.to_bits()
+                    } else if number.is_finite() && (number as f32).is_infinite() {
+                        return Err(ExcType::value_error("float too large to pack with f format"));
+                    } else {
+                        u64::from((number as f32).to_bits())
+                    }
+                }
+                _ => {
+                    let index = value.py_index(vm)?;
+                    defer_drop!(index, vm);
+                    let wide = match index {
+                        Value::Int(n) => Some(i128::from(*n)),
+                        Value::Bool(b) => Some(i128::from(*b)),
+                        _ => index.as_long_int(vm).and_then(num_traits::ToPrimitive::to_i128),
+                    };
+                    let size = (width * 8) as u32;
+                    let signed = code.is_ascii_lowercase();
+                    let (low, high) = if signed {
+                        (-(1i128 << (size - 1)), (1i128 << (size - 1)) - 1)
+                    } else {
+                        (0, (1i128 << size) - 1)
+                    };
+                    match wide {
+                        Some(number) if (low..=high).contains(&number) => number as u64,
+                        _ => {
+                            return Err(ExcType::value_error(format!(
+                                "'{}' format requires {low} <= number <= {high}",
+                                code as char
+                            )));
+                        }
+                    }
+                }
+            };
+            let word = bits.to_le_bytes();
+            if little {
+                out.extend_from_slice(&word[..width]);
+            } else {
+                out.extend(word[..width].iter().rev());
+            }
+        }
+    }
+    Ok(crate::types::bytes::allocate_bytes(out, vm.heap))
 }

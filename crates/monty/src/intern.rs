@@ -707,6 +707,7 @@ pub enum StaticStrings {
     /// `bisect` in the bisect module.
     Bisect,
     Struct,
+    Pack,
     Unpack,
     UnpackFrom,
     Calcsize,
@@ -2341,6 +2342,9 @@ pub enum StaticStrings {
     Sign,
     /// Keyword-only signedness for binary integer conversion.
     Signed,
+    /// int.to_bytes method.
+    #[strum(serialize = "to_bytes")]
+    ToBytes,
     /// `math.sin()` function.
     Sin,
     /// `math.sinh()` function.
