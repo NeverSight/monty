@@ -17,9 +17,9 @@ use crate::{
 pub(crate) mod annotationlib;
 pub(crate) mod asyncio;
 pub(crate) mod base64;
+pub(crate) mod binary_data;
 pub(crate) mod binascii;
 pub(crate) mod bisect;
-pub(crate) mod binary_data;
 pub(crate) mod collections;
 pub(crate) mod copy;
 pub(crate) mod csv;

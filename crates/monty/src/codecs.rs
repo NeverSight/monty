@@ -340,7 +340,11 @@ fn encode_single_byte(s: &str, errors: &str, tracker: &ResourceTracker, latin1: 
                     c,
                     idx,
                     end,
-                    if latin1 { "ordinal not in range(256)" } else { "ordinal not in range(128)" },
+                    if latin1 {
+                        "ordinal not in range(256)"
+                    } else {
+                        "ordinal not in range(128)"
+                    },
                 ));
             }
         }

@@ -1132,11 +1132,9 @@ pub(crate) fn int_from_bytes(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Valu
         None | Some("big") => true,
         Some("little") => false,
         Some(_) => {
-            return Err(SimpleException::new_msg(
-                ExcType::ValueError,
-                "byteorder must be either 'little' or 'big'",
-            )
-            .into());
+            return Err(
+                SimpleException::new_msg(ExcType::ValueError, "byteorder must be either 'little' or 'big'").into(),
+            );
         }
     };
 
@@ -1150,7 +1148,9 @@ pub(crate) fn int_from_bytes(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Valu
         (collected.as_slice(), collected.capacity())
     };
     // A negative two's-complement input can require a temporary magnitude as well as BigInt limbs.
-    let peak = data.len().saturating_mul(if signed { 2 } else { 1 })
+    let peak = data
+        .len()
+        .saturating_mul(if signed { 2 } else { 1 })
         .saturating_add(held_capacity);
     vm.heap.tracker.check_allocation(peak)?;
     Ok(LongInt::new(bytes_to_bigint(data, is_big, signed)).into_value(vm.heap))

@@ -488,7 +488,11 @@ impl<'h> PyTrait<'h> for PyInt<'h> {
             }
             Some(StaticStrings::ToBytes) => {
                 let layout = ToBytes::parse(args, vm)?;
-                let bytes = self.with_value(vm, |small| layout.encode(&BigInt::from(small)), |big| layout.encode(big))?;
+                let bytes = self.with_value(
+                    vm,
+                    |small| layout.encode(&BigInt::from(small)),
+                    |big| layout.encode(big),
+                )?;
                 Ok(CallResult::Value(allocate_bytes(bytes, vm.heap)))
             }
             _ => {
@@ -544,7 +548,9 @@ impl ToBytes {
     pub(crate) fn encode(&self, value: &BigInt) -> RunResult<Vec<u8>> {
         let negative = value.sign() == Sign::Minus;
         if negative && !self.signed {
-            return Err(SimpleException::new_msg(ExcType::OverflowError, "can't convert negative int to unsigned").into());
+            return Err(
+                SimpleException::new_msg(ExcType::OverflowError, "can't convert negative int to unsigned").into(),
+            );
         }
         let mut bytes = if value.is_zero() {
             Vec::new()
