@@ -21,7 +21,9 @@ use std::{
 
 use ahash::AHashSet;
 use monty_types::{OsFunctionCall, ResourceTracker, UrandomArgs};
-use num_bigint::{BigInt, BigUint};
+use num_bigint::{BigInt, BigUint, Sign};
+use num_integer::Integer;
+use num_traits::{One, Signed};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
@@ -39,7 +41,7 @@ use crate::{
         BuiltinType, List, LongInt, Module, PyTrait, Type,
         bytes::allocate_bytes,
         iter::collect_owned_iterable,
-        long_int::bigint_to_f64_checked,
+        long_int::{bigint_to_f64_checked, check_bigint_str_digits_limit},
         random::{Mt19937, RandomTarget, SEED_BYTES, seed_key_from_value},
         tuple::{TupleVec, allocate_tuple},
     },
@@ -606,6 +608,13 @@ fn randrange(target: RandomTarget, args: ArgValues, vm: &mut VM<'_>) -> RunResul
     defer_drop!(start, vm);
     defer_drop!(stop, vm);
     defer_drop!(step, vm);
+    if [Some(start), Some(stop), step.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|value| value.as_long_int(vm).is_some())
+    {
+        return randrange_big(target, start, stop, step.as_ref(), vm);
+    }
 
     let istart = i128::from(start.as_int(vm)?);
     if matches!(stop, Value::None) {
@@ -679,6 +688,19 @@ fn randint(target: RandomTarget, args: ArgValues, vm: &mut VM<'_>) -> RunResult<
     let RandintArgs { a, b } = RandintArgs::from_args(args, vm)?;
     defer_drop!(a, vm);
     defer_drop!(b, vm);
+    if a.as_long_int(vm).is_some() || b.as_long_int(vm).is_some() {
+        let (a, b) = (index_bigint(a, vm)?, index_bigint(b, vm)?);
+        if b < a {
+            return Err(ExcType::value_error(format!(
+                "empty range in randint({}, {})",
+                bigint_text(&a)?,
+                bigint_text(&b)?
+            )));
+        }
+        let width = b - &a + 1u32;
+        let offset = draw_below(target, width.magnitude(), vm)?;
+        return Ok(LongInt::new(a + BigInt::from(offset)).into_value(vm.heap));
+    }
     let a = i128::from(a.as_int(vm)?);
     let b = i128::from(b.as_int(vm)?);
     if b < a {
@@ -688,6 +710,83 @@ fn randint(target: RandomTarget, args: ArgValues, vm: &mut VM<'_>) -> RunResult<
         random.rng().randbelow(as_u128(b - a + 1), &vm.heap.tracker)
     })?;
     Ok(int_value(istart_plus(a, offset)))
+}
+
+/// `randrange` when a bound or the step lies outside `i64`: CPython's
+/// arithmetic on unbounded ints, and the draw [`Mt19937::randbelow_big`] makes.
+fn randrange_big(
+    target: RandomTarget,
+    start: &Value,
+    stop: &Value,
+    step: Option<&Value>,
+    vm: &mut VM<'_>,
+) -> RunResult<Value> {
+    let istart = index_bigint(start, vm)?;
+    if matches!(stop, Value::None) {
+        if step.is_some_and(|step| !matches!(step, Value::Int(1))) {
+            return Err(ExcType::type_error("Missing a non-None stop argument"));
+        }
+        if !istart.is_positive() {
+            return Err(ExcType::value_error("empty range for randrange()"));
+        }
+        let offset = draw_below(target, istart.magnitude(), vm)?;
+        return Ok(LongInt::new(BigInt::from(offset)).into_value(vm.heap));
+    }
+    let istop = index_bigint(stop, vm)?;
+    let width = &istop - &istart;
+    let istep = match step {
+        Some(step) => index_bigint(step, vm)?,
+        None => BigInt::one(),
+    };
+    if istep.is_one() {
+        if !width.is_positive() {
+            return Err(ExcType::value_error(format!(
+                "empty range in randrange({}, {})",
+                bigint_text(&istart)?,
+                bigint_text(&istop)?
+            )));
+        }
+        let offset = draw_below(target, width.magnitude(), vm)?;
+        return Ok(LongInt::new(istart + BigInt::from(offset)).into_value(vm.heap));
+    }
+    let n = match istep.sign() {
+        Sign::Plus => (&width + &istep - 1u32).div_floor(&istep),
+        Sign::Minus => (&width + &istep + 1u32).div_floor(&istep),
+        Sign::NoSign => return Err(ExcType::value_error("zero step for randrange()")),
+    };
+    if !n.is_positive() {
+        return Err(ExcType::value_error(format!(
+            "empty range in randrange({}, {}, {})",
+            bigint_text(&istart)?,
+            bigint_text(&istop)?,
+            bigint_text(&istep)?
+        )));
+    }
+    let offset = draw_below(target, n.magnitude(), vm)?;
+    Ok(LongInt::new(istart + istep * BigInt::from(offset)).into_value(vm.heap))
+}
+
+/// An int argument at any size; anything else raises what `as_int` raises.
+fn index_bigint(value: &Value, vm: &mut VM<'_>) -> RunResult<BigInt> {
+    if let Some(big) = value.as_long_int(vm) {
+        return Ok(big.clone());
+    }
+    Ok(BigInt::from(value.as_int(vm)?))
+}
+
+/// An int as `randrange`'s f-string message spells it, under the same digit
+/// limit as `str()`.
+fn bigint_text(value: &BigInt) -> RunResult<String> {
+    check_bigint_str_digits_limit(value)?;
+    Ok(value.to_string())
+}
+
+/// A draw in `[0, n)` for `n > 0` of any size.
+fn draw_below(target: RandomTarget, n: &BigUint, vm: &mut VM<'_>) -> RunResult<BigUint> {
+    // The candidate words and the int built from them, as `getrandbits` checks.
+    let words = usize::try_from(n.bits().div_ceil(32)).unwrap_or(usize::MAX);
+    vm.heap.tracker.check_allocation(words.saturating_mul(8))?;
+    target.with_generator(vm, |random, vm| random.rng().randbelow_big(n, &vm.heap.tracker))
 }
 
 /// `start + offset` for a `randbelow` draw that cannot leave the range.

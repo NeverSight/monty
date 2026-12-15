@@ -11,6 +11,7 @@ use std::{borrow::Cow, fmt::Write, mem};
 
 use monty_types::{RandomSeed, RandomStart, ResourceTracker};
 use num_bigint::{BigInt, BigUint};
+use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 
@@ -569,6 +570,27 @@ impl Mt19937 {
             attempts = attempts.wrapping_add(1);
             let r = self.getrandbits_u128(k);
             if r < n {
+                return Ok(r);
+            }
+        }
+    }
+
+    /// [`randbelow`](Self::randbelow) for any `n > 0`. Past 128 bits each try
+    /// takes `bit_length(n)` bits as the words of `getrandbits`, so a seeded
+    /// generator draws what CPython's does.
+    pub(crate) fn randbelow_big(&mut self, n: &BigUint, tracker: &ResourceTracker) -> RunResult<BigUint> {
+        debug_assert!(n.bits() > 0, "randbelow(0) is an empty range");
+        if let Some(small) = n.to_u128() {
+            return self.randbelow(small, tracker).map(BigUint::from);
+        }
+        let k = n.bits();
+        let words = usize::try_from(k.div_ceil(32)).expect("the words of an int already in memory");
+        let mut attempts = 0usize;
+        loop {
+            tracker.check_time_every(attempts)?;
+            attempts = attempts.wrapping_add(1);
+            let r = BigUint::from_slice(&self.getrandbits_words(k, words, tracker)?);
+            if &r < n {
                 return Ok(r);
             }
         }
