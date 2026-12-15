@@ -19,6 +19,7 @@ pub(crate) mod asyncio;
 pub(crate) mod base64;
 pub(crate) mod binascii;
 pub(crate) mod bisect;
+pub(crate) mod binary_data;
 pub(crate) mod collections;
 pub(crate) mod copy;
 pub(crate) mod csv;
@@ -97,6 +98,8 @@ pub(crate) enum StandardLib {
     Hashlib,
     /// Binary search and sorted insertion.
     Bisect,
+    Struct,
+    String,
     /// The `csv` module: readers, writers, `DictReader` / `DictWriter` and the
     /// built-in dialects.
     Csv,
@@ -142,6 +145,8 @@ impl StandardLib {
             StaticStrings::Copy => Some(Self::Copy),
             StaticStrings::Time => Some(Self::Time),
             StaticStrings::Hashlib => Some(Self::Hashlib),
+            StaticStrings::Struct => Some(Self::Struct),
+            StaticStrings::StringAttr => Some(Self::String),
             StaticStrings::Bisect => Some(Self::Bisect),
             StaticStrings::Csv => Some(Self::Csv),
             StaticStrings::Tomllib => Some(Self::Tomllib),
@@ -188,6 +193,8 @@ impl StandardLib {
             Self::Copy => copy::create_module(vm),
             Self::Time => time::create_module(vm),
             Self::Hashlib => hashlib::create_module(vm),
+            Self::Struct => binary_data::structure(vm),
+            Self::String => binary_data::strings(vm),
             Self::Bisect => bisect::create_module(vm),
             Self::Csv => csv::create_module(vm),
             Self::Tomllib => tomllib::create_module(vm),
@@ -216,6 +223,8 @@ impl StandardLib {
             | Self::Binascii
             | Self::Time
             | Self::Bisect
+            | Self::Struct
+            | Self::String
             | Self::Decimal => None,
             #[cfg(feature = "test-hooks")]
             Self::Gc => None,
@@ -269,6 +278,7 @@ pub(crate) enum ModuleFunctions {
     Time(time::TimeFunctions),
     Hashlib(hashlib::HashlibFunctions),
     Bisect(bisect::BisectFunctions),
+    Struct(binary_data::Function),
     Csv(csv::CsvFunctions),
     Tomllib(tomllib::TomllibFunctions),
     Decimal(decimal::DecimalFunctions),
@@ -310,6 +320,7 @@ impl fmt::Display for ModuleFunctions {
             Self::Frozen(func) => write!(f, "{func}"),
             Self::Time(func) => write!(f, "{func}"),
             Self::Hashlib(func) => write!(f, "{func}"),
+            Self::Struct(func) => write!(f, "{func}"),
             Self::Bisect(func) => write!(f, "{func}"),
             Self::Csv(func) => write!(f, "{func}"),
             Self::Tomllib(func) => write!(f, "{func}"),
@@ -351,6 +362,7 @@ impl ModuleFunctions {
             Self::Frozen(functions) => frozen::call_helper(functions, args, vm),
             Self::Time(functions) => time::call(vm, functions, args),
             Self::Hashlib(functions) => hashlib::call(vm, functions, args).map(CallResult::Value),
+            Self::Struct(functions) => binary_data::call(vm, functions, args).map(CallResult::Value),
             Self::Bisect(functions) => bisect::call(vm, functions, args).map(CallResult::Value),
             Self::Csv(functions) => csv::call(vm, functions, args),
             Self::Tomllib(functions) => tomllib::call(vm, functions, args),

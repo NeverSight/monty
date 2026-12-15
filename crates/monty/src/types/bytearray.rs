@@ -164,7 +164,7 @@ struct InitArgs {
 
 /// Copies bytes/bytearray buffers or collects a synchronous iterable of integer byte values.
 /// Finishes collection before the caller mutates its destination, including when both are aliases.
-fn collect_bytes(value: &Value, vm: &mut VM<'_>) -> RunResult<Vec<u8>> {
+pub(super) fn collect_bytes(value: &Value, vm: &mut VM<'_>) -> RunResult<Vec<u8>> {
     if let Some(bytes) = value.as_buffer(vm) {
         check_repeat_size(bytes.len(), 1, &vm.heap.tracker)?;
         return Ok(bytes.to_vec());

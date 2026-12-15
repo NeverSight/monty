@@ -1,6 +1,6 @@
 use std::{borrow::Cow, fmt};
 
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 
 use crate::{
     args::{ArgValues, FromArgs},
@@ -751,6 +751,8 @@ impl Type {
             Some(allocate_string(self.dunder_name(vm.heap, vm.interns), vm.heap))
         } else if let Some(constant) = self.class_constant(attr, vm) {
             Some(constant)
+        } else if self == Self::Int && attr.static_string(vm.interns) == Some(StaticStrings::FromBytes) {
+            Some(Value::Builtin(Builtins::Function(BuiltinsFunctions::IntFromBytes)))
         } else if self == Self::ItertoolsChain && attr.static_string(vm.interns) == Some(StaticStrings::FromIterable) {
             // `chain.from_iterable`, the one attribute an `itertools` type
             // carries. Handed out as a value so it can be bound and called
@@ -1103,6 +1105,63 @@ fn parse_int_from_str(value: &str, base: u32, heap: &Heap) -> RunResult<Value> {
     } else {
         let invalid = || ExcType::value_error_invalid_literal_for_int(base, StringRepr(value));
         parse_int_digits(trimmed, base, &invalid, heap)
+    }
+}
+
+#[derive(FromArgs)]
+#[from_args(name = "int.from_bytes")]
+struct FromBytesArgs {
+    bytes: Value,
+    #[from_args(default)]
+    byteorder: Option<crate::args::StrArg>,
+    #[from_args(kw_only, default = Value::Bool(false))]
+    signed: Value,
+}
+
+pub(crate) fn int_from_bytes(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Value> {
+    let FromBytesArgs {
+        bytes,
+        byteorder,
+        signed,
+    } = FromBytesArgs::from_args(args, vm)?;
+    defer_drop!(bytes, vm);
+    defer_drop!(byteorder, vm);
+    defer_drop!(signed, vm);
+
+    let is_big = match byteorder.as_ref().map(|s| s.as_str(vm)) {
+        None | Some("big") => true,
+        Some("little") => false,
+        Some(_) => {
+            return Err(SimpleException::new_msg(
+                ExcType::ValueError,
+                "byteorder must be either 'little' or 'big'",
+            )
+            .into());
+        }
+    };
+
+    let signed = signed.py_bool(vm)?;
+
+    let collected;
+    let (data, held_capacity) = if let Some(buf) = bytes.as_buffer(vm) {
+        (buf, 0)
+    } else {
+        collected = super::bytearray::collect_bytes(bytes, vm)?;
+        (collected.as_slice(), collected.capacity())
+    };
+    // A negative two's-complement input can require a temporary magnitude as well as BigInt limbs.
+    let peak = data.len().saturating_mul(if signed { 2 } else { 1 })
+        .saturating_add(held_capacity);
+    vm.heap.tracker.check_allocation(peak)?;
+    Ok(LongInt::new(bytes_to_bigint(data, is_big, signed)).into_value(vm.heap))
+}
+
+fn bytes_to_bigint(bytes: &[u8], is_big: bool, signed: bool) -> BigInt {
+    match (is_big, signed) {
+        (true, false) => BigInt::from_bytes_be(Sign::Plus, bytes),
+        (false, false) => BigInt::from_bytes_le(Sign::Plus, bytes),
+        (true, true) => BigInt::from_signed_bytes_be(bytes),
+        (false, true) => BigInt::from_signed_bytes_le(bytes),
     }
 }
 

@@ -31,6 +31,7 @@ use crate::{
 pub(crate) enum Codec {
     Utf8,
     Ascii,
+    Latin1,
     /// `None` is the bare `utf-16` variant: encode prepends a BOM, decode
     /// consumes one (defaulting to little-endian when absent — see
     /// `limitations/encoding.md`). `Some` variants never touch a BOM.
@@ -71,6 +72,7 @@ impl Codec {
             "utf_8" | "utf8" | "utf" | "u8" | "cp65001" | "utf8_ucs2" | "utf8_ucs4" => Some(Self::Utf8),
             "ascii" | "646" | "us" | "us_ascii" | "cp367" | "ibm367" | "csascii" | "ansi_x3.4_1968"
             | "ansi_x3_4_1968" | "ansi_x3.4_1986" | "iso646_us" | "iso_646.irv_1991" | "iso_ir_6" => Some(Self::Ascii),
+            "latin1" | "latin_1" | "latin" | "iso8859_1" | "iso_8859_1" | "iso8859" | "l1" => Some(Self::Latin1),
             "utf_16" | "u16" | "utf16" => Some(Self::Utf16(None)),
             "utf_16_le" | "utf_16le" | "unicodelittleunmarked" => Some(Self::Utf16(Some(Endian::Little))),
             "utf_16_be" | "utf_16be" | "unicodebigunmarked" => Some(Self::Utf16(Some(Endian::Big))),
@@ -82,7 +84,7 @@ impl Codec {
     }
 
     /// Encodes `s` to bytes, validating `errors` only when a character cannot be encoded.
-    /// Only ASCII can raise `UnicodeEncodeError`; every codec can raise `MemoryError`.
+    /// ASCII and Latin-1 can raise `UnicodeEncodeError`; every codec can raise `MemoryError`.
     /// Preflights the encoded size while the input is live, including any BOM.
     /// ASCII error handlers build incrementally through the tracker.
     pub(crate) fn encode(self, s: &str, errors: &str, tracker: &ResourceTracker) -> RunResult<Vec<u8>> {
@@ -91,7 +93,8 @@ impl Codec {
                 tracker.check_allocation(s.len())?;
                 Ok(s.as_bytes().to_vec())
             }
-            Self::Ascii => encode_ascii(s, errors, tracker),
+            Self::Ascii => encode_single_byte(s, errors, tracker, false),
+            Self::Latin1 => encode_single_byte(s, errors, tracker, true),
             // Bare utf-16/utf-32 write a BOM and use little-endian (CPython
             // uses the platform's native order — identical on all LE hosts).
             Self::Utf16(endian) => encode_utf16(s, endian.unwrap_or(Endian::Little), endian.is_none(), tracker),
@@ -110,6 +113,7 @@ impl Codec {
         match self {
             Self::Utf8 => decode_utf8(bytes, errors),
             Self::Ascii => decode_ascii(bytes, errors),
+            Self::Latin1 => Ok(bytes.iter().copied().map(char::from).collect()),
             Self::Utf16(Some(endian)) => decode_utf16(bytes, 0, endian, errors),
             Self::Utf32(Some(endian)) => decode_utf32(bytes, 0, endian, errors),
             // The bare variants consume a leading BOM and adopt its byte
@@ -266,7 +270,7 @@ fn handle_decode_error(
 // ASCII
 // ============================================================================
 
-/// Encodes `s` as ASCII bytes, applying `errors` to any non-ASCII characters.
+/// Encodes `s` as ASCII or Latin-1 bytes, applying `errors` to any non-ASCII characters.
 ///
 /// `ignore`, `replace`, `backslashreplace`, `xmlcharrefreplace`, and
 /// `namereplace` substitute, while `strict`, `surrogateescape`, and
@@ -280,7 +284,8 @@ fn handle_decode_error(
 /// `namereplace` amplifies a single character into up to ~90 bytes
 /// (`\N{LONGEST UNICODE NAME...}`), so an untracked accumulator could grow
 /// far past the memory limit before the final allocation was checked.
-fn encode_ascii(s: &str, errors: &str, tracker: &ResourceTracker) -> RunResult<Vec<u8>> {
+fn encode_single_byte(s: &str, errors: &str, tracker: &ResourceTracker, latin1: bool) -> RunResult<Vec<u8>> {
+    let limit = if latin1 { 256 } else { 128 };
     // Fast path for the overwhelmingly common all-ASCII case: `is_ascii` is
     // SIMD-vectorized in std, and the output is byte-for-byte the (already
     // tracked) input, so a bulk copy needs no StringBuilder.
@@ -292,7 +297,7 @@ fn encode_ascii(s: &str, errors: &str, tracker: &ResourceTracker) -> RunResult<V
     let mut out = StringBuilder::with_capacity(s.len(), tracker)?;
     let mut chars = s.chars().enumerate().peekable();
     while let Some((idx, c)) = chars.next() {
-        if c.is_ascii() {
+        if (c as u32) < limit {
             out.push(c)?;
             continue;
         }
@@ -323,30 +328,36 @@ fn encode_ascii(s: &str, errors: &str, tracker: &ResourceTracker) -> RunResult<V
                 // one `position start-end` range.
                 let mut end = idx + 1;
                 while let Some(&(_, next_c)) = chars.peek() {
-                    if next_c.is_ascii() {
+                    if (next_c as u32) < limit {
                         break;
                     }
                     chars.next();
                     end += 1;
                 }
                 return Err(ExcType::unicode_encode_error(
-                    "ascii",
+                    if latin1 { "latin-1" } else { "ascii" },
                     s,
                     c,
                     idx,
                     end,
-                    "ordinal not in range(128)",
+                    if latin1 { "ordinal not in range(256)" } else { "ordinal not in range(128)" },
                 ));
             }
         }
     }
-    Ok(out.finish_raw()?.into_bytes())
+    let text = out.finish_raw()?;
+    if latin1 {
+        tracker.check_allocation(text.len())?;
+        Ok(text.chars().map(|c| c as u8).collect())
+    } else {
+        Ok(text.into_bytes())
+    }
 }
 
 /// Writes the `backslashreplace` escape for a non-ASCII character: `\xNN` for
 /// codepoints <= 0xFF, `\uNNNN` up to the BMP, `\UNNNNNNNN` beyond. Shared by
 /// the `backslashreplace` handler and `namereplace`'s unnamed-character
-/// fallback in [`encode_ascii`].
+/// fallback in [`encode_single_byte`].
 fn write_backslash_escape(out: &mut impl fmt::Write, c: char) -> fmt::Result {
     let code = c as u32;
     if code <= 0xFF {

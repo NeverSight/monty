@@ -706,6 +706,18 @@ pub enum StaticStrings {
     BitLength,
     /// `bisect` in the bisect module.
     Bisect,
+    Struct,
+    Unpack,
+    UnpackFrom,
+    Calcsize,
+    AsciiLowercase,
+    AsciiUppercase,
+    AsciiLetters,
+    Octdigits,
+    Hexdigits,
+    Punctuation,
+    Whitespace,
+    Printable,
     /// `bisect_left` in the bisect module.
     BisectLeft,
     /// `bisect_right` in the bisect module.
@@ -722,6 +734,8 @@ pub enum StaticStrings {
     BuiltinModuleNames,
     /// `sys.byteorder` attribute.
     Byteorder,
+    /// Input keyword for int.from_bytes.
+    Bytes,
     /// `bytes_per_sep` parameter of `binascii.hexlify()`.
     #[strum(serialize = "bytes_per_sep")]
     BytesPerSep,
@@ -1307,6 +1321,9 @@ pub enum StaticStrings {
     /// `chain.from_iterable` — the one attribute an `itertools` type carries.
     #[strum(serialize = "from_iterable")]
     FromIterable,
+    /// int.from_bytes classmethod.
+    #[strum(serialize = "from_bytes")]
+    FromBytes,
     /// `complex.from_number()` classmethod.
     FromNumber,
     /// `bytes.fromhex()` classmethod.
@@ -2322,6 +2339,8 @@ pub enum StaticStrings {
     Sigma,
     /// `DecimalTuple.sign` field.
     Sign,
+    /// Keyword-only signedness for binary integer conversion.
+    Signed,
     /// `math.sin()` function.
     Sin,
     /// `math.sinh()` function.

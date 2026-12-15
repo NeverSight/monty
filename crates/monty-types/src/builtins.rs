@@ -119,4 +119,8 @@ pub enum BuiltinsFunctions {
     Exec,
     /// `locals()`, appended after [`Self::Exec`].
     Locals,
+    /// Bound class method; the dotted name cannot be a bare Python identifier.
+    #[strum(serialize = "int.from_bytes")]
+    #[serde(rename = "int.from_bytes")]
+    IntFromBytes,
 }

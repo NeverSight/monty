@@ -169,6 +169,7 @@ impl Bytes {
     /// - `bytes(string, encoding, errors)` encodes via the codec registry —
     ///   like CPython, a str source *requires* an encoding
     /// - `bytes(bytes)` returns the existing bytes object
+    /// - buffers and iterables of integer bytes are copied into immutable storage
     pub fn init(vm: &mut VM<'_>, args: ArgValues) -> RunResult<Value> {
         let BytesInitArgs {
             source,
@@ -218,15 +219,10 @@ impl Bytes {
             }
             // Reuse immutable bytes after validating encoding/errors above.
             Some(v @ Value::InternBytes(_)) => return Ok(v.clone_with_heap(vm.heap)),
-            Some(v @ Value::Ref(id)) => match vm.heap.get(*id) {
-                HeapData::Bytes(_) => return Ok(v.clone_with_heap(vm.heap)),
-                HeapData::ByteArray(b) => {
-                    // The mutable source remains live while its immutable copy is allocated.
-                    vm.heap.tracker.check_allocation(b.as_slice().len())?;
-                    b.as_slice().to_vec()
-                }
-                _ => return Err(ExcType::type_error_bytes_init(&v.py_type_name(vm))),
-            },
+            Some(v @ Value::Ref(id)) if matches!(vm.heap.get(*id), HeapData::Bytes(_)) => {
+                return Ok(v.clone_with_heap(vm.heap));
+            }
+            Some(v @ Value::Ref(_)) => super::bytearray::collect_bytes(v, vm)?,
             Some(v) => return Err(ExcType::type_error_bytes_init(&v.py_type_name(vm))),
         };
         let heap_id = vm.heap.allocate(HeapData::Bytes(Self::new(new_data)));
