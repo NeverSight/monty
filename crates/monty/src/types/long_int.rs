@@ -26,7 +26,7 @@ use smallvec::smallvec;
 
 use self::arithmetic::IntArithmetic;
 use crate::{
-    args::{ArgValues, FromArgs},
+    args::{ArgValues, FromArgs, StrArg},
     bytecode::{CallResult, VM},
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunResult, SimpleException},
@@ -509,7 +509,7 @@ struct ToBytesArgs {
     #[from_args(default = Value::Int(1))]
     length: Value,
     #[from_args(default)]
-    byteorder: Option<crate::args::StrArg>,
+    byteorder: Option<StrArg>,
     #[from_args(kw_only, default = Value::Bool(false))]
     signed: Value,
 }

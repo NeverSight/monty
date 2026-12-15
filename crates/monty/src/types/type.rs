@@ -3,7 +3,7 @@ use std::{borrow::Cow, fmt};
 use num_bigint::{BigInt, Sign};
 
 use crate::{
-    args::{ArgValues, FromArgs},
+    args::{ArgValues, FromArgs, StrArg},
     builtins::{Builtins, BuiltinsFunctions, iter::builtin_iter, object_setattr::builtin_object_setattr},
     bytecode::{CallResult, VM},
     defer_drop,
@@ -1113,7 +1113,7 @@ fn parse_int_from_str(value: &str, base: u32, heap: &Heap) -> RunResult<Value> {
 struct FromBytesArgs {
     bytes: Value,
     #[from_args(default)]
-    byteorder: Option<crate::args::StrArg>,
+    byteorder: Option<StrArg>,
     #[from_args(kw_only, default = Value::Bool(false))]
     signed: Value,
 }

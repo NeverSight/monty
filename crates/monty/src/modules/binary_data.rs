@@ -7,7 +7,7 @@ use crate::{
     intern::StaticStrings as S,
     modules::{ModuleFunctions, base64::encode_input},
     resource_checks::check_estimated_size,
-    types::{LongInt, Module, PyTrait, TupleVec, allocate_string, allocate_tuple},
+    types::{LongInt, Module, PyTrait, TupleVec, allocate_string, allocate_tuple, bytes::allocate_bytes},
     value::Value,
 };
 
@@ -121,11 +121,12 @@ pub(super) fn call(vm: &mut VM<'_>, function: Function, args: ArgValues) -> RunR
             items = items.saturating_add(n);
         }
     })?;
-    if bytes > isize::MAX as usize {
+    // No buffer is longer than `isize::MAX`, and the size is also an `int`.
+    let (Ok(_), Ok(size)) = (isize::try_from(bytes), i64::try_from(bytes)) else {
         return Err(ExcType::value_error("format too large"));
-    }
+    };
     if function == Function::Calcsize {
-        return Ok(Value::Int(bytes as i64));
+        return Ok(Value::Int(size));
     }
     if function == Function::Pack {
         // The format text is borrowed from the interpreter that pack mutates.
@@ -133,17 +134,23 @@ pub(super) fn call(vm: &mut VM<'_>, function: Function, args: ArgValues) -> RunR
         return pack(vm, &layout, little, bytes, items, &values[1..]);
     }
     let data = encode_input(&values[1], vm)?;
-    let start = if offset < 0 { data.len() as i64 + offset } else { offset };
-    if start < 0
-        || start as u64 > data.len() as u64
-        || bytes > data.len() - start as usize
-        || (function == Function::Unpack && data.len() != bytes)
-    {
+    // A negative offset counts back from the end of the buffer.
+    let start = if offset < 0 {
+        usize::try_from(offset.unsigned_abs())
+            .ok()
+            .and_then(|back| data.len().checked_sub(back))
+    } else {
+        usize::try_from(offset).ok()
+    };
+    let start = start.filter(|&start| {
+        start <= data.len() && bytes <= data.len() - start && (function != Function::Unpack || data.len() == bytes)
+    });
+    let Some(start) = start else {
         return Err(ExcType::value_error("buffer length or offset does not match format"));
-    }
+    };
     check_estimated_size(items.saturating_mul(size_of::<Value>()), &vm.heap.tracker)?;
     let mut out = TupleVec::with_capacity(items);
-    let mut pos = start as usize;
+    let mut pos = start;
     // The first pass validated every count and the whole buffer range.
     fields(&format[1..], |code, n, width| {
         if code == b'x' {
@@ -161,11 +168,11 @@ pub(super) fn call(vm: &mut VM<'_>, function: Function, args: ArgValues) -> RunR
             let bits = u64::from_le_bytes(word);
             out.push(match code {
                 b'?' => Value::Bool(bits != 0),
-                b'f' => Value::Float(f32::from_bits(bits as u32) as f64),
+                b'f' => Value::Float(f64::from(f32::from_le_bytes([word[0], word[1], word[2], word[3]]))),
                 b'd' => Value::Float(f64::from_bits(bits)),
                 b'b' | b'h' | b'i' | b'l' | b'q' => {
                     let shift = (8 - width) * 8;
-                    Value::Int(((bits << shift) as i64) >> shift)
+                    Value::Int((bits << shift).cast_signed() >> shift)
                 }
                 _ => LongInt::value_from_u128(u128::from(bits), vm.heap),
             });
@@ -211,10 +218,13 @@ fn pack(
                         .ok_or_else(|| ExcType::type_error("required argument is not a float"))?;
                     if code == b'd' {
                         number.to_bits()
-                    } else if number.is_finite() && (number as f32).is_infinite() {
-                        return Err(ExcType::value_error("float too large to pack with f format"));
                     } else {
-                        u64::from((number as f32).to_bits())
+                        #[expect(clippy::cast_possible_truncation, reason = "the f format rounds to a C float")]
+                        let single = number as f32;
+                        if number.is_finite() && single.is_infinite() {
+                            return Err(ExcType::value_error("float too large to pack with f format"));
+                        }
+                        u64::from(single.to_bits())
                     }
                 }
                 _ => {
@@ -225,7 +235,7 @@ fn pack(
                         Value::Bool(b) => Some(i128::from(*b)),
                         _ => index.as_long_int(vm).and_then(num_traits::ToPrimitive::to_i128),
                     };
-                    let size = (width * 8) as u32;
+                    let size = u32::try_from(width * 8).expect("a field is at most eight bytes");
                     let signed = code.is_ascii_lowercase();
                     let (low, high) = if signed {
                         (-(1i128 << (size - 1)), (1i128 << (size - 1)) - 1)
@@ -233,7 +243,7 @@ fn pack(
                         (0, (1i128 << size) - 1)
                     };
                     match wide {
-                        Some(number) if (low..=high).contains(&number) => number as u64,
+                        Some(number) if (low..=high).contains(&number) => low_word(number),
                         _ => {
                             return Err(ExcType::value_error(format!(
                                 "'{}' format requires {low} <= number <= {high}",
@@ -251,5 +261,13 @@ fn pack(
             }
         }
     }
-    Ok(crate::types::bytes::allocate_bytes(out, vm.heap))
+    Ok(allocate_bytes(out, vm.heap))
+}
+
+/// The low eight bytes of a value in two's complement, the bits its field stores.
+fn low_word(number: i128) -> u64 {
+    let bytes = number.to_le_bytes();
+    u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ])
 }
