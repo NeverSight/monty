@@ -651,20 +651,40 @@ struct RandintArgs {
     b: Value,
 }
 
-/// `randint(a, b)`: a random int in `[a, b]`.
+/// `randint(a, b)`: a random int in `[a, b]`, for bounds of any size.
 fn randint(target: RandomTarget, args: ArgValues, vm: &mut VM<'_>) -> RunResult<Value> {
     let RandintArgs { a, b } = RandintArgs::from_args(args, vm)?;
     defer_drop!(a, vm);
     defer_drop!(b, vm);
-    let a = i128::from(a.as_int(vm)?);
-    let b = i128::from(b.as_int(vm)?);
+    let ia = a.py_index_sync(vm)?;
+    defer_drop!(ia, vm);
+    let ib = b.py_index_sync(vm)?;
+    defer_drop!(ib, vm);
+    if let (Value::Int(a), Value::Int(b)) = (ia, ib) {
+        let (a, b) = (i128::from(*a), i128::from(*b));
+        if b < a {
+            return Err(ExcType::value_error(format!("empty range in randint({a}, {b})")));
+        }
+        let offset = target.with_generator(vm, |random, vm| {
+            random.rng().randbelow(as_u128(b - a + 1), vm.heap.tracker())
+        })?;
+        return Ok(int_value(istart_plus(a, offset)));
+    }
+    // Wider bounds draw from the whole width, as CPython's `a + _randbelow(n)`.
+    let a = integer_value(ia, vm)
+        .expect("__index__ returned an integer")
+        .into_owned();
+    let b = integer_value(ib, vm)
+        .expect("__index__ returned an integer")
+        .into_owned();
     if b < a {
         return Err(ExcType::value_error(format!("empty range in randint({a}, {b})")));
     }
+    let width = &b - &a + 1u8;
     let offset = target.with_generator(vm, |random, vm| {
-        random.rng().randbelow(as_u128(b - a + 1), vm.heap.tracker())
+        random.rng().randbelow_big(width.magnitude(), vm.heap.tracker())
     })?;
-    Ok(int_value(istart_plus(a, offset)))
+    Ok(LongInt::new(a + BigInt::from(offset)).into_value(vm.heap))
 }
 
 /// `start + offset` for a `randbelow` draw that cannot leave the range.
