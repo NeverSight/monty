@@ -2,26 +2,31 @@
 
 use std::cmp::Ordering;
 
-use super::VM;
+use super::{CallResult, VM};
 use crate::{
     defer_drop,
     exception_private::{ExcType, ExcTypeExt, RunError, RunResult},
     expressions::CmpOperator,
-    types::{CmpOrder, PyTrait, long_int::i64_cmp_f64},
+    heap::{HeapData, HeapReadOutput},
+    truthiness::call_not,
+    types::{
+        PyTrait,
+        instance::{instance_user_order, subclass_overrides},
+        long_int::i64_cmp_f64,
+    },
     value::Value,
 };
 
 impl VM<'_> {
     /// Evaluates a comparison as a boolean without consuming its operands.
     ///
-    /// Shared by fused asserts and comparison helpers that need truth rather
-    /// than the arbitrary value a direct `==` expression may produce.
+    /// Used by native comparison consumers that cannot suspend during truth testing.
     #[inline]
     pub(crate) fn cmp_values(&mut self, op: CmpOperator, lhs: &Value, rhs: &Value) -> RunResult<bool> {
         match op {
             CmpOperator::Eq | CmpOperator::NotEq => {
                 let result = lhs.py_rich_eq(rhs, self)?;
-                let is_equal = result.py_bool(self);
+                let is_equal = result.py_bool_sync(self);
                 result.drop_with(self);
                 let is_equal = is_equal?;
                 Ok(if op == CmpOperator::NotEq { !is_equal } else { is_equal })
@@ -31,7 +36,17 @@ impl VM<'_> {
             // `in` tests membership of the *left* operand in the right one.
             CmpOperator::In => rhs.py_contains(lhs, self),
             CmpOperator::NotIn => Ok(!rhs.py_contains(lhs, self)?),
-            CmpOperator::Lt | CmpOperator::LtE | CmpOperator::Gt | CmpOperator::GtE => self.cmp_ordering(op, lhs, rhs),
+            CmpOperator::Lt | CmpOperator::LtE | CmpOperator::Gt | CmpOperator::GtE => {
+                let this = self;
+                match this.cmp_ordering(op, lhs, rhs)? {
+                    Value::Bool(result) => Ok(result),
+                    // What a user ordering method returned, tested for truth.
+                    result => {
+                        defer_drop!(result, this);
+                        result.py_bool_sync(this)
+                    }
+                }
+            }
         }
     }
 
@@ -53,9 +68,9 @@ impl VM<'_> {
     }
 
     /// Executes direct `!=`; user `__ne__` dispatch is not yet supported.
-    pub(super) fn compare_ne(&mut self) -> Result<(), RunError> {
+    pub(super) fn compare_ne(&mut self) -> RunResult<CallResult> {
         if self.compare_numeric(|ordering| ordering != Some(Ordering::Equal)) {
-            return Ok(());
+            return Ok(CallResult::Value(self.pop()));
         }
 
         let this = self;
@@ -65,36 +80,53 @@ impl VM<'_> {
         defer_drop!(lhs, this);
 
         let result = lhs.py_rich_eq(rhs, this)?;
-        defer_drop!(result, this);
-        let is_not_equal = !result.py_bool(this)?;
-        this.push(Value::Bool(is_not_equal));
-        Ok(())
+        call_not(result, this)
+    }
+
+    /// Direct membership preserves a user containment result until its truth test completes.
+    pub(super) fn compare_membership(&mut self, invert: bool) -> RunResult<CallResult> {
+        let this = self;
+        let container = this.pop();
+        defer_drop!(container, this);
+        let item = this.pop();
+        defer_drop!(item, this);
+        let raw = if let Some(HeapReadOutput::Instance(instance)) = container.read_heap(this) {
+            instance.contains_result(item, this)?
+        } else {
+            None
+        };
+        let result = match raw {
+            Some(result) => result,
+            None => Value::Bool(container.py_contains(item, this)?),
+        };
+        if invert {
+            call_not(result, this)
+        } else {
+            defer_drop!(result, this);
+            result.py_bool(this)
+        }
     }
 
     /// Evaluates an ordering comparison, preserving CPython's behavior for
     /// unordered values such as `NaN` and incomparable operand types.
     #[inline]
-    fn cmp_ordering(&mut self, op: CmpOperator, lhs: &Value, rhs: &Value) -> RunResult<bool> {
+    fn cmp_ordering(&mut self, op: CmpOperator, lhs: &Value, rhs: &Value) -> RunResult<Value> {
         if let (Value::Int(a), Value::Int(b)) = (lhs, rhs) {
-            return Ok(match op {
+            return Ok(Value::Bool(match op {
                 CmpOperator::Lt => a < b,
                 CmpOperator::LtE => a <= b,
                 CmpOperator::Gt => a > b,
                 CmpOperator::GtE => a >= b,
                 _ => unreachable!("cmp_ordering reached with a non-ordering operator"),
-            });
+            }));
         }
 
-        // A type whose ordering no `CmpOrder` describes (a `Counter` compares as
-        // a multiset) answers the operator itself. Hooked in here rather than at
-        // the opcode so the fused-assert path, which calls `cmp_values` directly,
-        // gets the same semantics.
-        if let Some(result) = lhs.py_cmp_op(rhs, op, self)? {
-            return Ok(result);
-        }
-
-        // The right operand may handle a comparison the left declines:
-        // dict_keys <= set is answered by set >= dict_keys.
+        // A user ordering method, or a partial order such as Counter
+        // containment, answers the operator itself. The right operand may
+        // handle a comparison the left declines (dict_keys <= set is answered
+        // by set >= dict_keys), and a strict subclass on the right has
+        // priority, even with an inherited slot. Native callers and bytecode
+        // comparisons share this dispatch.
         let reflected_op = match op {
             CmpOperator::Lt => CmpOperator::Gt,
             CmpOperator::LtE => CmpOperator::GtE,
@@ -102,26 +134,36 @@ impl VM<'_> {
             CmpOperator::GtE => CmpOperator::LtE,
             _ => unreachable!("cmp_ordering reached with a non-ordering operator"),
         };
-        if let Some(result) = rhs.py_cmp_op(lhs, reflected_op, self)? {
-            return Ok(result);
-        }
-
-        match lhs.py_cmp(rhs, self)? {
-            CmpOrder::Ordered(ordering) => Ok(match op {
-                CmpOperator::Lt => ordering.is_lt(),
-                CmpOperator::LtE => ordering.is_le(),
-                CmpOperator::Gt => ordering.is_gt(),
-                CmpOperator::GtE => ordering.is_ge(),
-                // `cmp_values` calls this only for ordering operators.
-                _ => unreachable!("cmp_ordering reached with a non-ordering operator"),
-            }),
-            CmpOrder::Unordered => Ok(false),
-            CmpOrder::Incomparable => {
-                let left_type = lhs.py_type_name(self);
-                let right_type = rhs.py_type_name(self);
-                Err(ExcType::type_error_ordering(op.as_str(), &left_type, &right_type))
+        // Only heap values have ordering slots; numbers and strings held in
+        // the value itself compare directly.
+        let (lhs_ref, rhs_ref) = (matches!(lhs, Value::Ref(_)), matches!(rhs, Value::Ref(_)));
+        if lhs_ref || rhs_ref {
+            if is_instance(lhs, self) || is_instance(rhs, self) {
+                let right_first = subclass_overrides(lhs, rhs, None, self);
+                if right_first && let Some(result) = ordering_slot(rhs, lhs, reflected_op, self)? {
+                    return Ok(result);
+                }
+                if let Some(result) = ordering_slot(lhs, rhs, op, self)? {
+                    return Ok(result);
+                }
+                if !right_first && let Some(result) = ordering_slot(rhs, lhs, reflected_op, self)? {
+                    return Ok(result);
+                }
+            } else {
+                // No user method: a native partial order may still answer.
+                if lhs_ref && let Some(result) = lhs.py_cmp_op(rhs, op, self)? {
+                    return Ok(Value::Bool(result));
+                }
+                if rhs_ref && let Some(result) = rhs.py_cmp_op(lhs, reflected_op, self)? {
+                    return Ok(Value::Bool(result));
+                }
             }
         }
+
+        lhs.py_cmp(rhs, self)?
+            .test_order(op)
+            .map(Value::Bool)
+            .ok_or_else(|| ExcType::type_error_ordering(op.as_str(), &lhs.py_type_name(self), &rhs.py_type_name(self)))
     }
 
     /// Compares immediate int/float pairs without owning heap references.
@@ -144,7 +186,8 @@ impl VM<'_> {
         true
     }
 
-    /// Pops both operands and pushes a boolean comparison result.
+    /// Pops both operands and pushes their comparison result: what a user
+    /// ordering method returned, or a boolean.
     /// The const operator lets dispatch specialize the implementation per opcode.
     fn compare_op<const OP: u8>(&mut self) -> Result<(), RunError> {
         // Rejects a bad `OP` at compile time, which makes the `else` dead.
@@ -168,9 +211,31 @@ impl VM<'_> {
         let lhs = this.pop();
         defer_drop!(lhs, this);
 
-        let result = this.cmp_values(op, lhs, rhs)?;
-        this.push(Value::Bool(result));
+        let result = match op {
+            CmpOperator::Lt | CmpOperator::LtE | CmpOperator::Gt | CmpOperator::GtE => {
+                this.cmp_ordering(op, lhs, rhs)?
+            }
+            _ => Value::Bool(this.cmp_values(op, lhs, rhs)?),
+        };
+        this.push(result);
         Ok(())
+    }
+}
+
+/// Whether `value` is an instance of a user class, which may define ordering
+/// methods.
+fn is_instance(value: &Value, vm: &VM<'_>) -> bool {
+    value
+        .ref_id()
+        .is_some_and(|id| matches!(vm.heap.get(id), HeapData::Instance(_)))
+}
+
+/// Tries a user or native ordering slot of `lhs` before the ordinary ordering.
+fn ordering_slot(lhs: &Value, rhs: &Value, op: CmpOperator, vm: &mut VM<'_>) -> RunResult<Option<Value>> {
+    if let Some(result) = instance_user_order(lhs, rhs, op, vm)? {
+        Ok(Some(result))
+    } else {
+        lhs.py_cmp_op(rhs, op, vm).map(|result| result.map(Value::Bool))
     }
 }
 
@@ -194,6 +259,4 @@ compare_opcodes! {
     compare_ge => GtE,
     compare_is => Is,
     compare_is_not => IsNot,
-    compare_in => In,
-    compare_not_in => NotIn,
 }

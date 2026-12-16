@@ -45,8 +45,7 @@ The session's `random_start` is not restored: a restored session takes the resto
 - **`Random` instances do not convert to host values.** Returning a `Random` instance, `random.Random` or `type(rng)`
     to the host produces `unstable::MontyNode::Repr` in Rust and a string in Python.
     Return the generated values or `rng.getstate()` instead.
-- **No `SystemRandom`**, and `random.Random` cannot be subclassed (Monty has no class inheritance, see
-    [classes.md](classes.md)).
+- **No `SystemRandom`**, and [`random.Random` cannot be subclassed](classes.md#inheritance).
     `random.Random.VERSION` on the class raises `AttributeError`; on an instance it is `3`.
     Reading an instance's `gauss_next` raises `AttributeError: 'Random' object has no attribute 'gauss_next'`.
 - **Copying an unseeded generator gives two independent streams.** `copy.copy(rng)` and `copy.deepcopy(rng)` rebuild
@@ -57,10 +56,9 @@ The session's `random_start` is not restored: a restored session takes the resto
 - **Instance methods must be called directly**, as on other native objects such as `re.Pattern`.
     `rng.random()` works, but `draw = rng.random` and `getattr(rng, 'random')` raise `AttributeError`.
     Module functions can be stored and passed as callbacks: `draw = random.random` works.
-- **Populations are 64-bit.** `choice` and `sample` raise `OverflowError: Python int too large to convert to
-    C ssize_t` for a population or count outside `i64`. `randrange` and `randint` take bounds and steps of any
-    size, as in CPython, and draw the same values from the same seed.
-    `seed(big_int)` accepts any int, as in CPython.
+- **Sequence lengths must fit in a signed 64-bit integer.** `choice` and `sample` raise
+    `OverflowError: Python int too large to convert to C ssize_t` beyond it; `randrange` and `randint` accept bounds
+    of any size and `seed(big_int)` any int, as in CPython.
     `getrandbits(k)` raises `OverflowError: Python int too large for C uint64_t` from `k >= 2**63`, where CPython
     accepts up to `2**64` and then fails to allocate; `randbytes(n)` raises it from `n >= 2**61` in both.
     The sum of `sample(counts=...)` must also fit in a signed 64-bit integer.
@@ -74,6 +72,8 @@ The session's `random_start` is not restored: a restored session takes the resto
     `collections.abc.Sequence`).
     `k` and each `counts` entry must be ints, so `sample(x, 1.5)` raises
     `'float' object cannot be interpreted as an integer` instead of CPython's sequence-multiplication error.
+- **`choice`** raises `IndexError: Cannot choose from an empty sequence` if the sequence reports a positive length
+    on the first check and zero on the second; CPython's default generator loops indefinitely.
 - **`choices`** accumulates `weights` as floats, so int weights above `2**53` lose precision; `cum_weights` may be
     any iterable of numbers.
 - **`setstate`** accepts version 3 and version 2 state tuples; the third element (`gauss_next`) must be `None` or

@@ -6,9 +6,10 @@ use crate::{
     args::{ArgValues, FromArgs},
     bytecode::VM,
     defer_drop, defer_drop_mut,
-    exception_private::{ExcType, ExcTypeExt, RunError, RunResult, SimpleException},
+    exception_private::{ExcType, RunError, RunResult, SimpleException},
+    expressions::CmpOperator,
     heap::DropGuard,
-    types::{CmpOrder, PyTrait},
+    types::long_int::i64_cmp_f64,
     value::Value,
 };
 
@@ -212,16 +213,22 @@ fn evaluate_key(item: Value, key_fn: &Value, vm: &mut VM<'_>) -> RunResult<Value
 /// while `max()` replaces it when the new candidate compares larger. Equal values
 /// keep the existing winner so ties preserve the first-seen item, matching CPython.
 pub(crate) fn candidate_wins(current: &Value, candidate: &Value, is_min: bool, vm: &mut VM<'_>) -> RunResult<bool> {
-    let ordering = match candidate.py_cmp(current, vm)? {
-        CmpOrder::Ordered(ordering) => ordering,
-        // A `NaN` candidate (or `NaN`-carrying container) is neither smaller nor
-        // larger, so it never displaces the incumbent — matching CPython, where
-        // `min`/`max` only swap on a strict `<`/`>` and `NaN` yields neither.
-        CmpOrder::Unordered => return Ok(false),
-        CmpOrder::Incomparable => return Err(ord_not_supported(candidate, current, is_min, vm)),
+    // CPython swaps only on a strict `<` (min) or `>` (max), so a `NaN`
+    // candidate never displaces the incumbent. Numbers compare directly; any
+    // other pair is asked as those operators ask it: a user ordering method
+    // answers, reflected when the left declines.
+    let ordering = match (candidate, current) {
+        (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
+        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
+        // Casting integers to floats would lose precision above 2**53.
+        (Value::Int(a), Value::Float(b)) => i64_cmp_f64(*a, *b),
+        (Value::Float(a), Value::Int(b)) => i64_cmp_f64(*b, *a).map(Ordering::reverse),
+        _ => {
+            let op = if is_min { CmpOperator::Lt } else { CmpOperator::Gt };
+            return vm.cmp_values(op, candidate, current);
+        }
     };
-
-    Ok((is_min && ordering == Ordering::Less) || (!is_min && ordering == Ordering::Greater))
+    Ok(ordering == Some(if is_min { Ordering::Less } else { Ordering::Greater }))
 }
 
 /// Creates the CPython-compatible error for `default=` with multiple positional args.
@@ -232,12 +239,4 @@ fn default_with_multiple_args(func_name: &str) -> RunError {
         format!("Cannot specify a default for {func_name}() with multiple positional arguments"),
     )
     .into()
-}
-
-#[cold]
-fn ord_not_supported(left: &Value, right: &Value, is_min: bool, vm: &VM<'_>) -> RunError {
-    let left_type = left.py_type_name(vm);
-    let right_type = right.py_type_name(vm);
-    let operator = if is_min { "<" } else { ">" };
-    ExcType::type_error_ordering(operator, &left_type, &right_type)
 }

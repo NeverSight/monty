@@ -34,7 +34,22 @@ is_monty = sys.platform == 'monty'
 # the names Monty implements: Monty's `__all__` is exactly these, CPython's holds them and more
 IMPLEMENTED = [
     ('annotationlib', annotationlib, ['Format', 'ForwardRef', 'get_annotations']),
-    ('asyncio', asyncio, ['gather', 'run', 'sleep']),
+    (
+        'asyncio',
+        asyncio,
+        [
+            'ALL_COMPLETED',
+            'FIRST_COMPLETED',
+            'FIRST_EXCEPTION',
+            'InvalidStateError',
+            'Task',
+            'create_task',
+            'gather',
+            'run',
+            'sleep',
+            'wait',
+        ],
+    ),
     (
         'base64',
         base64,
@@ -89,7 +104,7 @@ IMPLEMENTED = [
     ),
     ('dataclasses', dataclasses, ['FrozenInstanceError', 'MISSING', 'dataclass', 'field', 'is_dataclass']),
     ('datetime', datetime, ['date', 'datetime', 'time', 'timedelta', 'timezone']),
-    ('fnmatch', fnmatch, ['filter', 'fnmatch', 'fnmatchcase', 'translate']),
+    ('fnmatch', fnmatch, ['filter', 'filterfalse', 'fnmatch', 'fnmatchcase', 'translate']),
     ('functools', functools, ['cache', 'lru_cache', 'partial', 'reduce']),
     (
         'hashlib',
@@ -245,6 +260,8 @@ IMPLEMENTED = [
             'Pattern',
             'PatternError',
             'S',
+            'VERBOSE',
+            'X',
             'compile',
             'error',
             'escape',
@@ -308,6 +325,9 @@ IMPLEMENTED = [
             'Type',
             'TypeVar',
             'Union',
+            'assert_never',
+            'assert_type',
+            'cast',
             'get_type_hints',
         ],
     ),
@@ -323,11 +343,18 @@ for name, module, names in IMPLEMENTED:
         exec('from ' + name + ' import *', ns)
         assert (name, sorted(k for k in ns if k != '__builtins__')) == (name, sorted(module.__all__))
 
+# === decimal's pure-Python fallback defines __all__, unlike the accelerator ===
+if not is_monty and type(decimal.Decimal.__new__).__name__ == 'function':
+    ns = {}
+    exec('from decimal import *', ns)
+    assert sorted(k for k in ns if k != '__builtins__') == sorted(decimal.__all__)
+else:
+    assert not hasattr(decimal, '__all__'), 'the native decimal module does not define __all__'
+
 # === modules whose CPython counterpart defines none ===
 for name, module in [
     ('binascii', binascii),
     ('bisect', bisect),
-    ('decimal', decimal),
     ('itertools', itertools),
     ('math', math),
     ('sys', sys),

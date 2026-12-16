@@ -7,10 +7,9 @@
 //! filesystem methods (require I/O, yield external function calls for host resolution).
 
 use crate::{
-    builtins::Builtins,
     bytecode::VM,
     intern::StaticStrings,
-    types::{BuiltinType, Module},
+    types::{Module, Type},
     value::Value,
 };
 
@@ -20,11 +19,7 @@ pub fn create_module(vm: &mut VM<'_>) -> Module {
     let mut module = Module::new(StaticStrings::Pathlib, vm.interns);
 
     // pathlib.Path - the Path class (callable to create Path instances)
-    module.set_attr(
-        StaticStrings::PathClass,
-        Value::Builtin(Builtins::Type(BuiltinType::Path)),
-        vm,
-    );
+    module.set_attr(StaticStrings::PathClass, Value::from(Type::Path), vm);
 
     module
 }

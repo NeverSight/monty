@@ -1,11 +1,27 @@
 """Monty's `statistics`: the common descriptive functions on `int`/`float` data.
-`NormalDist`, `kde`, `geometric_mean`, `harmonic_mean`, `median_grouped`, `covariance`,
+`NormalDist`, `kde`, `kde_random`, `geometric_mean`, `harmonic_mean`, `median_grouped`, `covariance`,
 `correlation` and `linear_regression` are not provided."""
 
 from collections.abc import Hashable, Iterable
 from typing import Literal, SupportsFloat, TypeVar
 
 from _typeshed import SupportsRichComparisonT
+
+__all__ = [
+    "StatisticsError",
+    "fmean",
+    "mean",
+    "pstdev",
+    "pvariance",
+    "stdev",
+    "variance",
+    "median",
+    "median_low",
+    "median_high",
+    "mode",
+    "multimode",
+    "quantiles",
+]
 
 _HashableT = TypeVar('_HashableT', bound=Hashable)
 

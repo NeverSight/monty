@@ -11,10 +11,9 @@
 //! corresponding runtime types.
 
 use crate::{
-    builtins::Builtins,
     bytecode::VM,
     intern::StaticStrings,
-    types::{BuiltinType, Module},
+    types::{Module, Type},
     value::Value,
 };
 
@@ -23,31 +22,11 @@ use crate::{
 pub fn create_module(vm: &mut VM<'_>) -> Module {
     let mut module = Module::new(StaticStrings::Datetime, vm.interns);
 
-    module.set_attr(
-        StaticStrings::Date,
-        Value::Builtin(Builtins::Type(BuiltinType::Date)),
-        vm,
-    );
-    module.set_attr(
-        StaticStrings::Datetime,
-        Value::Builtin(Builtins::Type(BuiltinType::DateTime)),
-        vm,
-    );
-    module.set_attr(
-        StaticStrings::Time,
-        Value::Builtin(Builtins::Type(BuiltinType::Time)),
-        vm,
-    );
-    module.set_attr(
-        StaticStrings::Timedelta,
-        Value::Builtin(Builtins::Type(BuiltinType::TimeDelta)),
-        vm,
-    );
-    module.set_attr(
-        StaticStrings::Timezone,
-        Value::Builtin(Builtins::Type(BuiltinType::TimeZone)),
-        vm,
-    );
+    module.set_attr(StaticStrings::Date, Value::from(Type::Date), vm);
+    module.set_attr(StaticStrings::Datetime, Value::from(Type::DateTime), vm);
+    module.set_attr(StaticStrings::Time, Value::from(Type::Time), vm);
+    module.set_attr(StaticStrings::Timedelta, Value::from(Type::TimeDelta), vm);
+    module.set_attr(StaticStrings::Timezone, Value::from(Type::TimeZone), vm);
 
     module
 }

@@ -18,6 +18,8 @@ dev = [
     "mdformat-mkdocs>=5.3.0",
     "mdformat-frontmatter>=2.2.0",
     "httpx2>=2.12.0",
+    # the CPython side of the pydantic test cases and benchmarks
+    "pydantic==2.14.4",
 ]
 # the dev relay (`scripts/grpc_relay.py`) and the remote-pool test fakes; `make install-py` installs it.
 # grpcio has no free-threaded wheels, so CI's free-threaded jobs skip it with `UV_NO_GROUP=grpc`
@@ -56,6 +58,11 @@ include = [
 # Exclude files with intentional syntax errors or special formatting requirements
 extend-exclude = [
     "crates/monty-bench/benches/python",
+    # CPython sources with documented patches
+    "crates/monty/stdlib",
+    "crates/monty-datatest/vendor/cpython/work",
+    # Generated from pinned typeshed and Monty's patches.
+    "crates/monty-typeshed/vendor/typeshed",
     "crates/monty/test_cases/function__err_duplicate_param.py",
     "crates/monty/test_cases/function__err_repeated_keyword.py",
     "crates/monty/test_cases/nonlocal__error_module_level.py",
@@ -117,6 +124,9 @@ known-first-party = ["pydantic_monty"]
 "crates/monty/test_cases/import__future_{late,nested}.py" = [
     "F404", # late `__future__` import - the SyntaxError these cases expect
 ]
+"crates/monty/test_cases/builtins__module.py" = [
+    "F403", # `from builtins import *` - the behaviour under test
+]
 "crates/monty/test_cases/import__star*.py" = [
     "F403", # `from m import *` - the behaviour under test
     "F405", # names bound by `from m import *` - the behaviour under test
@@ -155,17 +165,6 @@ known-first-party = ["pydantic_monty"]
     "F722", # `e: "it's"` is a string literal under test, not a forward reference
 ]
 
-"crates/monty-typeshed/vendor/typeshed/stdlib/**/*.pyi" = [
-    "F403", # unable to detect undefined names
-    "F821", # Undefined name
-]
-# Monty's narrowed replacement stubs keep upstream typeshed's structure verbatim
-# (e.g. the `from _collections_abc import *` fallback branch), so mirror the
-# vendored exemptions rather than diverging from upstream.
-"crates/monty-typeshed/custom/**/*.pyi" = [
-    "F403", # unable to detect undefined names
-    "F821", # Undefined name
-]
 "crates/monty-type-checking/tests/good_types.py" = [
     "F704", # await outside function - needed for testing top-level async/await
 ]
@@ -178,13 +177,19 @@ docstring-code-format = true
 quote-style = "single"
 
 [tool.pyright]
-pythonVersion = "3.14"
+pythonVersion = "3.15"
 typeCheckingMode = "strict"
 reportUnnecessaryTypeIgnoreComment = true
 include = ["scripts", "crates/monty/test_cases", "crates/monty-python", "crates/monty-type-checking", "examples"]
 exclude = [
+    # setting `exclude` drops pyright's default, which covers this
+    "**/node_modules",
+    # The Rust harness checks these fixtures against Monty's vendored stubs.
     "crates/monty-type-checking/tests/bad_types.py",
+    "crates/monty-type-checking/tests/good_types.py",
     "crates/monty-type-checking/tests/reveal_types.py",
+    # the type-check warm-up is bare expression statements, unused by design
+    "crates/monty-type-checking/src/warm_up.py",
     # duplicate parameter name test intentionally has a syntax error
     "crates/monty/test_cases/function__err_duplicate_param.py",
     # repeated keyword argument test intentionally has a syntax error
@@ -205,6 +210,13 @@ exclude = [
     "crates/monty/test_cases/typing__get_type_hints_formats.py",
     "crates/monty/test_cases/typing__get_type_hints_future.py",
     "crates/monty/test_cases/annotationlib__forward_ref.py",
+    # malformed generics (`dict[str]`, `tuple[..., int]`) and bare `list` /
+    # `tuple` hints are what `TypeAdapter` is given on purpose
+    "crates/monty/test_cases/pydantic__type_adapter.py",
+    "crates/monty/test_cases/pydantic__dataclass.py",
+    "crates/monty/test_cases/pydantic__json.py",
+    "crates/monty/test_cases/pydantic__dump.py",
+    "crates/monty/test_cases/refcount__pydantic.py",
     # `break`/`return`/`continue` exiting a `finally` block (PEP 765) is the
     # behavior under test; basedpyright rejects it unconditionally
     "crates/monty/test_cases/async__control_flow.py",
@@ -304,7 +316,7 @@ reportUnusedImport = false
 reportDuplicateImport = false
 reportAssignmentType = false
 reportFunctionMemberAccess = false
-# ~bool is deprecated in Python 3.16 but valid in 3.14
+# ~bool is deprecated in Python 3.16 but valid in 3.15
 reportDeprecated = false
 # star import test intentionally uses `from sys import *`
 reportWildcardImportFromLibrary = false
@@ -317,6 +329,8 @@ reportUntypedNamedTuple = false
 # `break`/`return`/`continue` inside `with` tests bind through Optional outer
 # variables that pyright can't narrow.
 reportOptionalMemberAccess = false
+# inheritance tests deliberately derive from dynamic bases (`class Wrapped(cls)`, `*bases`)
+reportUntypedBaseClass = false
 
 [[tool.pyright.executionEnvironments]]
 root = "crates/monty-type-checking"
@@ -337,7 +351,7 @@ exclude = [
 
 [tool.codespell]
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file
-ignore-words-list = 'crate,NotIn,ser,IST,Nd,afterAll,beforeAll,deques,wit,acount'
+ignore-words-list = 'crate,NotIn,notin,assertIn,ser,IST,Nd,afterAll,beforeAll,deques,wit,acount'
 skip = [
     "Cargo.lock",
     "crates/monty-js/package-lock.json",
@@ -345,8 +359,12 @@ skip = [
     # The multilingual corpus contains valid non-English words.
     "crates/monty-bench/benches/data/string_corpus.json",
 
+    "crates/monty-typeshed/patches/*",
     "crates/monty-typeshed/vendor/typeshed/stdlib/*",
-    "crates/monty/src/types/str.rs",
+    "crates/monty/stdlib/*",
+    "crates/monty-datatest/vendor/cpython/work/*",
+    "crates/monty-datatest/vendor/cpython/patches/*",
+    "crates/monty/src/types/str/mod.rs",
 ]
 
 [tool.inline-snapshot]

@@ -144,6 +144,7 @@ The divergences are in [`limitations/os.md`](limitations/os.md).
 `import helpers` runs the package `helpers/__init__.py`, or else `helpers.py`, from the working directory when no
 [host module](host-functions.md#importing-host-modules) of that name exists, so a module file in a mount imports
 directly.
+Modules inside a package can import each other with relative imports (`from . import sibling`, `from ..pkg import x`).
 The host reads each candidate itself, as a `Path.read_text` call to the `os` callback first and through the mounts when
 the callback declines it, so the whole search costs one round trip; each module that imports successfully runs once per
 session.
@@ -151,7 +152,8 @@ This is the reverse of `open()`, where mounts go first: the callback can serve a
 and shadow a mounted file before it runs as code.
 To refuse one, raise `FileNotFoundError`, `NotADirectoryError`, `IsADirectoryError` or `PermissionError`, which skips
 that file even when a mount holds it; any other error fails the import.
-Only a name `external_modules` lacks is searched for: a factory exception is the import's error, and no file is read:
+Only a name `external_modules` lacks is searched for: a factory exception is the import's error, and no file is read.
+With [type checking](type-checking.md#imports-from-mounted-files) enabled, the checker reads a neighbouring `.pyi` or falls back to `.py` without running it:
 
 === "Python"
 
@@ -162,13 +164,13 @@ Only a name `external_modules` lacks is searched for: a factory exception is the
     from pydantic_monty import Monty, MountDir
 
     with tempfile.TemporaryDirectory() as tmp:
-        Path(tmp, 'helpers.py').write_text('def double(x):\n    return x * 2\n')
+        Path(tmp, 'helpers.py').write_text('def double(x: int) -> int:\n    return x * 2\n')
 
         code = 'import helpers\nhelpers.double(21)'
 
         with MountDir(host_path=tmp, virtual_path='/data', mode='read-only') as mount:
             with Monty() as pool:
-                with pool.checkout() as session:
+                with pool.checkout(type_check=True) as session:
                     print(session.feed_run(code, mount=mount))
                     #> 42
     ```
@@ -184,14 +186,14 @@ Only a name `external_modules` lacks is searched for: a factory exception is the
     import { MountDir } from '@pydantic/monty/node'
 
     const tmp = mkdtempSync(join(tmpdir(), 'monty-'))
-    writeFileSync(join(tmp, 'helpers.py'), 'def double(x):\n    return x * 2\n')
+    writeFileSync(join(tmp, 'helpers.py'), 'def double(x: int) -> int:\n    return x * 2\n')
 
     const code = 'import helpers\nhelpers.double(21)'
 
     {
       using mount = new MountDir({ hostPath: tmp, virtualPath: '/data', mode: 'read-only' })
       await using pool = await Monty.create()
-      await using session = await pool.checkout()
+      await using session = await pool.checkout({ typeCheck: true })
       console.log(await session.feedRun(code, { mount })) // 42
     }
     rmSync(tmp, { recursive: true })

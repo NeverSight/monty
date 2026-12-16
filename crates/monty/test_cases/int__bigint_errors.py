@@ -164,13 +164,12 @@ try:
 except ValueError as e:
     assert 'pow() 3rd argument cannot be 0' in str(e), f'pow mod=0 error: {e}'
 
-# pow(2, -1, 5) computes a modular inverse, while 2 has none modulo 4.
-for base, modulus in [(2, 4), (0, 5), (6, 9), (10, -4), (2**70, 2**64)]:
+for modulus in (4, -4, -(2**63), 2**100):
     try:
-        pow(base, -1, modulus)  # the two share a factor
-        assert False, f'pow({base}, -1, {modulus}) should raise ValueError'
+        pow(2, -1, modulus)
+        assert False, 'expected ValueError for a non-invertible base'
     except ValueError as e:
-        assert str(e) == 'base is not invertible for the given modulus', f'pow non-invertible error: {e}'
+        assert str(e) == 'base is not invertible for the given modulus'
 
 try:
     pow(2.0, 2, 5)

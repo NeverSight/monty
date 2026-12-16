@@ -103,5 +103,10 @@ DecimalContext 103
 DecimalSignalDict 104
 DecimalContextManager 105
 ForwardRef 106
-ByteArray 107
-ByteArrayIterator 108
+ClassMethod 170
+StaticMethod 171
+MethodDescriptor 172
+Super 173
+TypeAdapter 174
+ByteArray 179
+ByteArrayIterator 180
