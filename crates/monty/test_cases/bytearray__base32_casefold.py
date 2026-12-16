@@ -1,7 +1,5 @@
-# /// monty
-# xfail = ['monty']
-# ///
-# Instance truth tests do not dispatch __bool__ yet (see limitations/classes.md).
+# The casefold truth test rewrites the input; the results show when the input
+# is read relative to that test, as in CPython.
 import base64
 
 
