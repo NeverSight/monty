@@ -584,9 +584,9 @@ fn run_until_complete(
         match progress {
             RunProgress::Complete(value) => return Ok(value),
             RunProgress::FunctionCall(call) => {
-                let return_value = resolve_external_call(&call.function_name, &call.args)?;
+                let result = resolve_external_call(&call.function_name, &call.args)?;
                 progress = call
-                    .resume(return_value, PrintWriter::Stdout)
+                    .resume(result, PrintWriter::Stdout)
                     .map_err(|err| format!("{err}"))?;
             }
             RunProgress::ResolveFutures(state) => {
@@ -784,12 +784,14 @@ impl HostOs {
 /// The CLI currently supports only `add_ints(int, int)`, which makes it
 /// possible to exercise the suspend/resume path in a deterministic way.
 ///
-/// Returns a runtime-like error string for unknown function names, wrong arity,
-/// or incorrect argument types.
-fn resolve_external_call(function_name: &str, args: &CallArgs) -> Result<MontyObject, String> {
+/// A call of any other name is a call of a name the script never defined: it
+/// raises `NameError` in the script, catchable and with a traceback, as
+/// CPython does. Wrong arity or argument types of `add_ints` return a
+/// runtime-like error string.
+fn resolve_external_call(function_name: &str, args: &CallArgs) -> Result<ExtFunctionResult, String> {
     let rendered = || args.args().map(|arg| arg.py_repr()).collect::<Vec<_>>().join(", ");
     if function_name != "add_ints" {
-        return Err(format!("unknown external function: {function_name}({})", rendered()));
+        return Ok(ExtFunctionResult::NotFound(function_name.to_owned()));
     }
 
     if args.args().len() != 2 {
@@ -805,7 +807,7 @@ fn resolve_external_call(function_name: &str, args: &CallArgs) -> Result<MontyOb
     ) {
         (Some(a), Some(b)) => a
             .checked_add(b)
-            .map(MontyObject::int)
+            .map(|sum| ExtFunctionResult::Return(MontyObject::int(sum)))
             .ok_or_else(|| format!("add_ints result is out of i64 range, got {}", rendered())),
         _ => Err(format!("add_ints requires integer arguments, got {}", rendered())),
     }
