@@ -117,11 +117,11 @@ order and error wording, but with these divergences:
 - **Python-defined bound methods report `function`, not `method`.** `type(obj.method)` is
     `<class 'function'>` where CPython says `<class 'method'>`; Monty has no
     dedicated `method` type.
-- **Ordering comparisons on instances raise, but a user `__lt__`/`__gt__`/… is
-    not dispatched.** `a < b` on instances of a class with no comparison dunders
-    raises `TypeError: '<' not supported between instances of 'Foo' and 'Foo'`
-    (matching CPython). A class that *defines* `__lt__` etc. still raises: those
-    dunders are not dispatched (see the not-dispatched dunder list below).
+- **Ordering comparisons dispatch `__lt__`, `__le__`, `__gt__` and `__ge__`**, the
+    reflected method of the right operand when the left declines (`NotImplemented`)
+    and first when the right operand's class is a strict subclass, as CPython does.
+    Their result is kept as returned. They cannot suspend on an external or OS call,
+    and comparisons of lists and tuples do not dispatch them on their elements.
 - **`__repr__`/`__str__` cannot suspend**: they are run to completion
     synchronously, so a `__repr__`/`__str__` that calls an external/OS function
     raises rather than yielding to the host. `__init__` and regular methods
@@ -436,7 +436,7 @@ every construction request. Divergences:
     `...<N lines>...`), where CPython pins the individual decorator that raised.
     Every decorator in a stack reports that same location; only the callee frame
     identifies which one raised.
-- Dunder protocols not dispatched for user-defined instances include `__ne__`, ordering comparisons,
+- Dunder protocols not dispatched for user-defined instances include `__ne__`,
     `__complex__`, `__format__`, and all in-place arithmetic dunders (`__iadd__`, etc.).
     Augmented assignment falls back to binary arithmetic rather than calling an in-place dunder.
     `__ne__` is always the negation of `__eq__`, so a custom `__ne__` is ignored.
