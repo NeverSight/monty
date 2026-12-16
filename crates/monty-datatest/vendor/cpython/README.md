@@ -30,6 +30,7 @@ Monty functions take no attributes, so on Monty `skip()` replaces a skipped meth
 The runner does not implement class or module fixtures, `skipTest()`, or expected failures.
 
 [`skips.toml`](skips.toml) affects Monty only.
+For a suite that exceeds the default 15-second watchdog in CI, set `timeout_seconds` under `[suites."<file>"]` and explain the workload.
 Under `[suites."<file>".exclude]`, list exact `unittest` IDs with reasons.
 Patch import-time blockers so every enabled suite loads and runs at least one method on Monty.
 Stale IDs and enabled suites with no runnable methods are errors.

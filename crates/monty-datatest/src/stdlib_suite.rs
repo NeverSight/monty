@@ -6,6 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{LazyLock, PoisonError},
+    time::Duration,
 };
 
 use monty::type_check_nesting_exception;
@@ -72,6 +73,7 @@ struct Manifest {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct SuitePolicy {
+    timeout_seconds: Option<u64>,
     exclude: BTreeMap<String, String>,
 }
 
@@ -145,7 +147,12 @@ pub(crate) fn run_test_cases_monty_stdlib(path: &Path) -> Result<(), Box<dyn Err
             .extract()
     })?;
     let mut mounts = suite_mounts()?;
-    run_monty_case(&suite.path, false, move |path| {
+    let timeout = policy
+        .and_then(|policy| policy.timeout_seconds)
+        .map_or(crate::TEST_TIMEOUT, |secs| {
+            crate::TEST_TIMEOUT.max(Duration::from_secs(secs))
+        });
+    run_monty_case(&suite.path, false, timeout, move |path| {
         try_run_mounted_test(
             path,
             &code,
