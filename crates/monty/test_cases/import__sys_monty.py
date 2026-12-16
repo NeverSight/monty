@@ -95,11 +95,13 @@ assert tuple(name for name in sys.builtin_module_names if name != 'gc') == (
     'random',
     're',
     'statistics',
+    'struct',
     'sys',
     'time',
     'tomllib',
     'typing',
     'unicodedata',
+    'zlib',
 )
 
 # === sys.flags: Monty is started with no switches ===

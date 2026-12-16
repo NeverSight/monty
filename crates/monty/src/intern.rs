@@ -786,6 +786,8 @@ pub enum StaticStrings {
     CacheInfoName,
     /// Cached callable's `cache_parameters()` method.
     CacheParameters,
+    /// `struct.calcsize()` function.
+    Calcsize,
     /// `typing.Callable` marker.
     #[strum(serialize = "Callable")]
     Callable,
@@ -880,7 +882,7 @@ pub enum StaticStrings {
     CompareTotalMag,
     /// `re.compile()` function
     Compile,
-    /// `itertools.compress()` function.
+    /// `itertools.compress()` and `zlib.compress()` functions.
     Compress,
     /// Kwarg name `config` — `TypeAdapter()`.
     Config,
@@ -2597,6 +2599,8 @@ pub enum StaticStrings {
     Override,
     /// `owner` parameter of `annotationlib.ForwardRef()` and `ForwardRef.evaluate()`.
     Owner,
+    /// `struct.pack()` function.
+    Pack,
     /// `pad` parameter of `base64.b85encode()`.
     #[strum(serialize = "pad")]
     Pad,
@@ -3150,6 +3154,8 @@ pub enum StaticStrings {
     Strip,
     /// `datetime.strptime()` classmethod.
     Strptime,
+    /// Module name for `import struct`.
+    Struct,
     /// Named-tuple type name of a `time` module `struct_time`.
     #[strum(serialize = "time.struct_time")]
     StructTime,
@@ -3389,6 +3395,52 @@ pub enum StaticStrings {
     UnixDialect,
     /// `Path.unlink()` and `os.unlink()` — yields a host call.
     Unlink,
+    /// `struct.unpack()` function.
+    Unpack,
+    /// `struct.unpack_from()` function.
+    UnpackFrom,
+    /// `struct.iter_unpack()` function.
+    IterUnpack,
+    /// `struct.pack_into()` function.
+    PackInto,
+    /// `buffer` parameter of `struct.unpack_from()`.
+    Buffer,
+    /// Module name for `import zlib`.
+    Zlib,
+    /// `zlib.decompress()` function.
+    Decompress,
+    /// `zlib.adler32()` function.
+    Adler32,
+    /// `level` parameter of `zlib.compress()`.
+    Level,
+    /// `wbits` parameter of `zlib.compress()` and `zlib.decompress()`.
+    Wbits,
+    /// `bufsize` parameter of `zlib.decompress()`.
+    Bufsize,
+    /// `zlib.MAX_WBITS` constant.
+    #[strum(serialize = "MAX_WBITS")]
+    MaxWbits,
+    /// `zlib.DEFLATED` constant.
+    #[strum(serialize = "DEFLATED")]
+    Deflated,
+    /// `zlib.DEF_MEM_LEVEL` constant.
+    #[strum(serialize = "DEF_MEM_LEVEL")]
+    DefMemLevel,
+    /// `zlib.DEF_BUF_SIZE` constant.
+    #[strum(serialize = "DEF_BUF_SIZE")]
+    DefBufSize,
+    /// `zlib.Z_NO_COMPRESSION` constant.
+    #[strum(serialize = "Z_NO_COMPRESSION")]
+    ZNoCompression,
+    /// `zlib.Z_BEST_SPEED` constant.
+    #[strum(serialize = "Z_BEST_SPEED")]
+    ZBestSpeed,
+    /// `zlib.Z_BEST_COMPRESSION` constant.
+    #[strum(serialize = "Z_BEST_COMPRESSION")]
+    ZBestCompression,
+    /// `zlib.Z_DEFAULT_COMPRESSION` constant.
+    #[strum(serialize = "Z_DEFAULT_COMPRESSION")]
+    ZDefaultCompression,
     /// `@dataclass(unsafe_hash=...)`.
     UnsafeHash,
     /// `io.UnsupportedOperation` exception class.

@@ -245,7 +245,7 @@ fn frames_are_identical(a: &StackFrame, b: &StackFrame) -> bool {
 /// `pydantic_monty/__init__.py`. Both are hand-written, so `monty-proto`'s `exc_type_bridges` test
 /// reads them and pins them here — adding a variant without wiring the bridges fails that test.
 /// Explicit discriminants are permanent exception-class identity codes; never change or reuse them.
-#[monty_macros::explicit_discriminants(checksum = 0xabea_d4c9_ab1a_a19f)]
+#[monty_macros::explicit_discriminants(checksum = 0x48c0_4797_8100_5244)]
 #[derive(
     Debug,
     Clone,
@@ -398,6 +398,19 @@ pub enum ExcType {
     /// A `ValueError` subclass in CPython, so `except ValueError:` catches it.
     #[strum(serialize = "statistics.StatisticsError")]
     StatisticsError = 40,
+
+    // --- struct module ---
+    /// `struct.error` - raised for a format that cannot be read, a value
+    /// outside its field and a buffer of the wrong size. A direct `Exception`
+    /// subclass, as in CPython.
+    #[strum(serialize = "struct.error")]
+    StructError = 63,
+
+    // --- zlib module ---
+    /// `zlib.error` - raised for compressed data that is corrupt or cut short.
+    /// A direct `Exception` subclass, as in CPython.
+    #[strum(serialize = "zlib.error")]
+    ZlibError = 64,
 
     // --- csv module ---
     /// `csv.Error` - raised by the `csv` readers and writers for malformed data

@@ -45,12 +45,15 @@ pub(crate) mod pydantic;
 pub(crate) mod random;
 pub(crate) mod re;
 pub(crate) mod statistics;
+#[path = "struct_.rs"]
+pub(crate) mod struct_;
 pub(crate) mod sys;
 pub(crate) mod time;
 pub(crate) mod tomllib;
 pub(crate) mod typing;
 pub(crate) mod unicodedata;
 pub(crate) mod vendored;
+pub(crate) mod zlib;
 
 /// Built-in modules that can be imported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +129,10 @@ pub(crate) enum StandardLib {
     Pydantic,
     /// The `ast` module providing `literal_eval()`.
     Ast,
+    /// The `struct` module: `calcsize`, `pack`, `pack_into`, `unpack`, `unpack_from` and `iter_unpack`.
+    Struct,
+    /// The `zlib` module: one-shot `compress` and `decompress`, `crc32` and `adler32`.
+    Zlib,
     /// The `gc` module exposing a single `collect()` for tests. Only present
     /// under the `test-hooks` feature so production sandboxes never see it.
     ///
@@ -169,6 +176,8 @@ impl StandardLib {
             StaticStrings::UnderIo => Some(Self::UnderIo),
             StaticStrings::Pydantic => Some(Self::Pydantic),
             StaticStrings::Ast => Some(Self::Ast),
+            StaticStrings::Struct => Some(Self::Struct),
+            StaticStrings::Zlib => Some(Self::Zlib),
             #[cfg(feature = "test-hooks")]
             StaticStrings::Gc => Some(Self::Gc),
             _ => None,
@@ -219,6 +228,8 @@ impl StandardLib {
             Self::UnderIo => _io::create_module(vm),
             Self::Pydantic => pydantic::create_module(vm),
             Self::Ast => ast::create_module(vm),
+            Self::Struct => struct_::create_module(vm),
+            Self::Zlib => zlib::create_module(vm),
             #[cfg(feature = "test-hooks")]
             Self::Gc => gc::create_module(vm),
         };
@@ -235,6 +246,8 @@ impl StandardLib {
         match self {
             Self::Builtins
             | Self::Ast
+            | Self::Struct
+            | Self::Zlib
             | Self::Sys
             | Self::Math
             | Self::Unicodedata
@@ -276,7 +289,7 @@ impl StandardLib {
 /// Every dump reaches these through `Value::ModuleFunction`, encoded by variant
 /// name, so renaming a variant needs `#[serde(alias)]` (see `DUMP_VERSION`).
 /// Explicit discriminants are permanent module identity codes; never change or reuse them.
-#[monty_macros::explicit_discriminants(checksum = 0xdccb_3d66_242e_05f5)]
+#[monty_macros::explicit_discriminants(checksum = 0x2692_8f44_54dd_fd82)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, strum::EnumDiscriminants)]
 #[repr(u8)]
 pub(crate) enum ModuleFunctions {
@@ -322,6 +335,8 @@ pub(crate) enum ModuleFunctions {
     Sys(sys::SysFunctions) = 27,
     Descriptor(DescriptorMethod) = 29,
     Ast(ast::AstFunctions) = 30,
+    Struct(struct_::StructFunctions) = 31,
+    Zlib(zlib::ZlibFunctions) = 32,
 }
 
 impl fmt::Display for ModuleFunctions {
@@ -356,6 +371,8 @@ impl fmt::Display for ModuleFunctions {
             Self::Statistics(func) => write!(f, "{func}"),
             Self::Io(func) => write!(f, "{func}"),
             Self::Ast(func) => write!(f, "{func}"),
+            Self::Struct(func) => write!(f, "{func}"),
+            Self::Zlib(func) => write!(f, "{func}"),
             #[cfg(feature = "test-hooks")]
             Self::Gc(func) => write!(f, "{func}"),
             #[cfg(feature = "test-hooks")]
@@ -398,6 +415,8 @@ impl ModuleFunctions {
             Self::Statistics(_) => "statistics",
             Self::Io(_) => "_io",
             Self::Ast(_) => "ast",
+            Self::Struct(_) => "struct",
+            Self::Zlib(_) => "zlib",
             #[cfg(feature = "test-hooks")]
             Self::Gc(_) => "gc",
             #[cfg(feature = "test-hooks")]
@@ -440,6 +459,8 @@ impl ModuleFunctions {
             Self::Statistics(functions) => statistics::call(vm, functions, args).map(CallResult::Value),
             Self::Io(functions) => _io::call(vm, functions, args),
             Self::Ast(functions) => ast::call(vm, functions, args).map(CallResult::Value),
+            Self::Struct(functions) => struct_::call(vm, functions, args).map(CallResult::Value),
+            Self::Zlib(functions) => zlib::call(vm, functions, args).map(CallResult::Value),
             #[cfg(feature = "test-hooks")]
             Self::Gc(functions) => gc::call(vm, functions, args).map(CallResult::Value),
             #[cfg(feature = "test-hooks")]

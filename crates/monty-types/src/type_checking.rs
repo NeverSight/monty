@@ -232,6 +232,7 @@ pub const SANDBOX_MODULE_NAMES: &[&str] = &[
     "difflib",
     "errno",
     "fnmatch",
+    "fractions",
     "functools",
     "gc",
     "hashlib",
@@ -254,6 +255,7 @@ pub const SANDBOX_MODULE_NAMES: &[&str] = &[
     "stat",
     "statistics",
     "string",
+    "struct",
     "sys",
     "textwrap",
     "this",
@@ -263,6 +265,7 @@ pub const SANDBOX_MODULE_NAMES: &[&str] = &[
     "types",
     "typing",
     "unicodedata",
+    "zlib",
 ];
 
 /// Vendored typeshed modules outside [`SANDBOX_MODULE_NAMES`], including private dependencies,
@@ -276,6 +279,7 @@ pub const CHECKER_MODULE_NAMES: &[&str] = &[
     "abc",
     "enum",
     "genericpath",
+    "numbers",
     "ty_extensions",
     "typing_extensions",
 ];

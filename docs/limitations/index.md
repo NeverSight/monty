@@ -104,6 +104,7 @@ The following modules are present.
 | `difflib`       | [modules.md](modules.md#vendored-cpython-modules) |
 | `errno`         | [errno.md](errno.md)                              |
 | `fnmatch`       | [fnmatch.md](fnmatch.md)                          |
+| `fractions`     | [fractions.md](fractions.md)                      |
 | `functools`     | [functools.md](functools.md)                      |
 | `hashlib`       | [hashlib.md](hashlib.md)                          |
 | `heapq`         | [modules.md](modules.md#vendored-cpython-modules) |
@@ -128,6 +129,7 @@ The following modules are present.
 | `stat`          | [modules.md](modules.md#vendored-cpython-modules) |
 | `statistics`    | [statistics.md](statistics.md)                    |
 | `string`        | [string.md](string.md)                            |
+| `struct`        | [struct.md](struct.md)                            |
 | `sys`           | [sys.md](sys.md)                                  |
 | `textwrap`      | [modules.md](modules.md#vendored-cpython-modules) |
 | `this`          | [modules.md](modules.md#vendored-cpython-modules) |
@@ -137,14 +139,15 @@ The following modules are present.
 | `types`         | [types.md](types.md)                              |
 | `typing`        | [typing.md](typing.md)                            |
 | `unicodedata`   | [unicodedata.md](unicodedata.md)                  |
+| `zlib`          | [zlib.md](zlib.md)                                |
 
 Many of these modules implement a subset of their CPython API.
-`colorsys`, `difflib`, `fnmatch`, `heapq`, `html`, `io`, `keyword`, `operator`, `quopri`, `shlex`, `stat`, `string`, `textwrap`, `this`, `token` and `types` run vendored CPython source.
+`colorsys`, `difflib`, `fnmatch`, `fractions`, `heapq`, `html`, `io`, `keyword`, `operator`, `quopri`, `shlex`, `stat`, `string`, `textwrap`, `this`, `token` and `types` run vendored CPython source.
 `itertools` implements every exported name, and `hashlib` implements every guaranteed algorithm.
 `tomllib` implements all its public names.
 Absent names raise `AttributeError` at runtime and generally fail type checking too.
 
-Notably absent: `enum`, `contextlib`, `struct`,
+Notably absent: `enum`, `contextlib`,
 `inspect`, `logging`, `traceback`, `uuid`, `urllib`.
 Some of those are absent by design — `socket`, `subprocess`, `multiprocessing`, `threading` and `ctypes` would breach
 the sandbox — and others are simply not implemented yet.

@@ -304,6 +304,8 @@ ExcType = Literal[
     'binascii.Error',
     'binascii.Incomplete',
     'statistics.StatisticsError',
+    'struct.error',
+    'zlib.error',
     'decimal.DecimalException',
     'decimal.Clamped',
     'decimal.InvalidOperation',

@@ -2376,6 +2376,7 @@ dependencies = [
  "libm",
  "memchr",
  "minicbor-serde",
+ "miniz_oxide",
  "monty-macros",
  "monty-types",
  "num-bigint",

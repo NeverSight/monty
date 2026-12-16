@@ -438,7 +438,7 @@ struct A2bQpArgs {
 /// Reduces an `int` to the `unsigned int` CPython's `I` format takes, which
 /// wraps modulo 2**32 rather than rejecting a value out of range — so a
 /// negative or huge `crc` seed is accepted, as CPython accepts it.
-fn wrapping_u32(value: &Value, vm: &mut VM<'_>) -> RunResult<u32> {
+pub(super) fn wrapping_u32(value: &Value, vm: &mut VM<'_>) -> RunResult<u32> {
     let index = value.py_index_sync(vm)?;
     defer_drop!(index, vm);
     Ok(match index.py_value(vm) {
@@ -556,7 +556,7 @@ fn value_error(message: &'static str) -> RunError {
 ///
 /// The standard reflected polynomial (`0xedb88320`), computed a nibble at a
 /// time so the table stays 16 entries rather than 256.
-fn crc32(data: &[u8], seed: u32) -> u32 {
+pub(super) fn crc32(data: &[u8], seed: u32) -> u32 {
     const NIBBLE_TABLE: [u32; 16] = [
         0x0000_0000,
         0x1db7_1064,

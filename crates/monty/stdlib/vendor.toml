@@ -21,6 +21,7 @@ files = [
     "colorsys.py",
     "difflib.py",
     "fnmatch.py",
+    "fractions.py",
     "heapq.py",
     "html/__init__.py",
     "html/entities.py",

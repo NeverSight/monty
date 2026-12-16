@@ -482,6 +482,8 @@ impl Type {
             Self::ByteArray => 179,
             Self::ByteArrayIterator => 180,
             Self::BufferError => 181,
+            Self::StructError => 182,
+            Self::ZlibError => 183,
         }
     }
 
@@ -1266,6 +1268,13 @@ native_types! {
     /// older code. Monty exposes it for the same reason.
     BinasciiIncomplete("binascii.Incomplete", Exception)
         .exc(ExcType::BinasciiIncomplete),
+    /// `struct.error` - a format that cannot be read, a value outside its
+    /// field or a buffer of the wrong size.
+    StructError("struct.error", Exception)
+        .exc(ExcType::StructError),
+    /// `zlib.error` - compressed data that is corrupt or cut short.
+    ZlibError("zlib.error", Exception)
+        .exc(ExcType::ZlibError),
     /// `csv.Error` - raised by the `csv` readers and writers for malformed data
     /// and unknown dialect names.
     ///

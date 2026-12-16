@@ -34,6 +34,7 @@ Assigning a native module's attributes raises `AttributeError`, as in `sys.x = 1
 | `difflib`       | [vendored](#vendored-cpython-modules) |
 | `errno`         | [errno.md](errno.md)                  |
 | `fnmatch`       | [fnmatch.md](fnmatch.md)              |
+| `fractions`     | [fractions.md](fractions.md)          |
 | `functools`     | [functools.md](functools.md)          |
 | `hashlib`       | [hashlib.md](hashlib.md)              |
 | `heapq`         | [vendored](#vendored-cpython-modules) |
@@ -58,6 +59,7 @@ Assigning a native module's attributes raises `AttributeError`, as in `sys.x = 1
 | `stat`          | [vendored](#vendored-cpython-modules) |
 | `statistics`    | [statistics.md](statistics.md)        |
 | `string`        | [string.md](string.md)                |
+| `struct`        | [struct.md](struct.md)                |
 | `sys`           | [sys.md](sys.md)                      |
 | `textwrap`      | [vendored](#vendored-cpython-modules) |
 | `this`          | [vendored](#vendored-cpython-modules) |
@@ -67,6 +69,7 @@ Assigning a native module's attributes raises `AttributeError`, as in `sys.x = 1
 | `types`         | [types.md](types.md)                  |
 | `typing`        | [typing.md](typing.md)                |
 | `unicodedata`   | [unicodedata.md](unicodedata.md)      |
+| `zlib`          | [zlib.md](zlib.md)                    |
 
 `collections` is importable and exposes `deque`, `Counter`, `defaultdict`,
 and `namedtuple`; `OrderedDict`, `ChainMap`, and the `UserDict` / `UserList`
@@ -101,7 +104,7 @@ typeshed's `abc` declarations.
 
 ## Vendored CPython modules
 
-`colorsys`, `difflib`, `fnmatch`, `heapq`, `html` (with `html.entities`, `html.parser` and their helper `_markupbase`), `io`, `keyword`, `operator`, `quopri`, `shlex`, `stat`, `string`, `textwrap`, `this`, `token` and `types` run Python source
+`colorsys`, `difflib`, `fnmatch`, `fractions`, `heapq`, `html` (with `html.entities`, `html.parser` and their helper `_markupbase`), `io`, `keyword`, `operator`, `quopri`, `shlex`, `stat`, `string`, `textwrap`, `this`, `token` and `types` run Python source
 copied from the CPython 3.15 release pinned in `crates/monty/stdlib/vendor.toml`.
 See [string.md](string.md) and [types.md](types.md) for their omitted APIs.
 They differ from CPython's modules in how they are loaded:
