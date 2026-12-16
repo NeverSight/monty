@@ -134,10 +134,10 @@ impl VM<'_> {
             CmpOperator::GtE => CmpOperator::LtE,
             _ => unreachable!("cmp_ordering reached with a non-ordering operator"),
         };
-        // Only heap values have ordering slots; numbers and strings held in
-        // the value itself compare directly.
-        let (lhs_ref, rhs_ref) = (matches!(lhs, Value::Ref(_)), matches!(rhs, Value::Ref(_)));
-        if lhs_ref || rhs_ref {
+        // Only heap values have ordering slots, and among them not strings,
+        // bytes or ints: those compare directly wherever they are held.
+        let (lhs_slots, rhs_slots) = (has_ordering_slots(lhs, self), has_ordering_slots(rhs, self));
+        if lhs_slots || rhs_slots {
             if is_instance(lhs, self) || is_instance(rhs, self) {
                 let right_first = subclass_overrides(lhs, rhs, None, self);
                 if right_first && let Some(result) = ordering_slot(rhs, lhs, reflected_op, self)? {
@@ -151,10 +151,10 @@ impl VM<'_> {
                 }
             } else {
                 // No user method: a native partial order may still answer.
-                if lhs_ref && let Some(result) = lhs.py_cmp_op(rhs, op, self)? {
+                if lhs_slots && let Some(result) = lhs.py_cmp_op(rhs, op, self)? {
                     return Ok(Value::Bool(result));
                 }
-                if rhs_ref && let Some(result) = rhs.py_cmp_op(lhs, reflected_op, self)? {
+                if rhs_slots && let Some(result) = rhs.py_cmp_op(lhs, reflected_op, self)? {
                     return Ok(Value::Bool(result));
                 }
             }
@@ -220,6 +220,17 @@ impl VM<'_> {
         this.push(result);
         Ok(())
     }
+}
+
+/// Whether `value` may answer an ordering itself: a user instance or a heap
+/// container with a partial order. Plain strings, bytes and ints cannot.
+fn has_ordering_slots(value: &Value, vm: &VM<'_>) -> bool {
+    value.ref_id().is_some_and(|id| {
+        !matches!(
+            vm.heap.get(id),
+            HeapData::Str(_) | HeapData::Bytes(_) | HeapData::LongInt(_)
+        )
+    })
 }
 
 /// Whether `value` is an instance of a user class, which may define ordering
